@@ -2,8 +2,9 @@
 
 Chains the pipeline's own functions, so a served image is seen exactly as the training images:
 
-1. `preprocess_image`, then a JPEG round trip at `jpeg_quality`: the `preprocess` stage writes
-   JPEGs, so the model has only ever seen JPEG-compressed images;
+1. `save_model_input` (`preprocess_image`, then JPEG at `jpeg_quality`), read back from memory:
+   the `preprocess` stage writes its images with the same function, so the model has only ever
+   seen JPEG-compressed images;
 2. the frozen backbone and its normalisation (`build_backbone`, `image_transform`), as in `embed`;
 3. the head saved by `train`, whose P(AI) is compared with the threshold tuned on validation.
 
@@ -27,7 +28,7 @@ from torch import nn
 import typer
 
 from mlops_vera.config import CLASSIFIER_PATH, load_params
-from mlops_vera.features import preprocess_image
+from mlops_vera.features import save_model_input
 from mlops_vera.modeling.embed import build_backbone, image_transform
 
 app = typer.Typer()
@@ -48,7 +49,7 @@ class Prediction:
 def to_model_input(image: Image.Image, img_size: int, jpeg_quality: int) -> Image.Image:
     """Image as the `preprocess` stage writes it and `embed` reads it back, without the disk."""
     buf = io.BytesIO()
-    preprocess_image(image, img_size).save(buf, format="JPEG", quality=jpeg_quality)
+    save_model_input(image, buf, img_size, jpeg_quality)
     buf.seek(0)
     with Image.open(buf) as im:
         return im.convert("RGB")

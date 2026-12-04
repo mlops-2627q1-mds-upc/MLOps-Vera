@@ -9,12 +9,13 @@ from pathlib import Path
 
 import joblib
 import numpy as np
+import pandas as pd
 from PIL import Image
 import pytest
 from torch import nn
 
+from mlops_vera import features
 from mlops_vera.config import load_params
-from mlops_vera.features import preprocess_image
 from mlops_vera.modeling import predict
 from mlops_vera.modeling.predict import LABELS, Predictor, main, to_model_input
 from mlops_vera.modeling.train import build_model, with_threshold
@@ -57,16 +58,33 @@ def fixture_model_path(tmp_path, monkeypatch, bundle) -> Path:
     return tmp_path / "classifier.joblib"
 
 
-def test_model_input_matches_what_embed_reads_from_the_preprocess_stage(tmp_path):
+def test_model_input_matches_what_the_preprocess_stage_writes(tmp_path):
     # Non-square, transparent and noisy: cropping, compositing and JPEG all change the pixels
+    raw, out = tmp_path / "raw", tmp_path / "processed"
+    (raw / "images").mkdir(parents=True)
     rng = np.random.default_rng(0)
-    image = Image.fromarray(rng.integers(0, 256, (60, 90, 4), dtype=np.uint8), mode="RGBA")
-    preprocess_image(image, 32).save(tmp_path / "stage.jpg", format="JPEG", quality=90)
-    with Image.open(tmp_path / "stage.jpg") as im:
+    Image.fromarray(rng.integers(0, 256, (60, 90, 4), dtype=np.uint8)).save(raw / "images/a.png")
+    pd.DataFrame(
+        {
+            "image_id": ["a"],
+            "file": ["images/a.png"],
+            "caption": ["c"],
+            "label_a": [1],
+            "label_b": [1],
+            "width": [90],
+            "height": [60],
+            "format": ["png"],
+        }
+    ).to_csv(raw / "metadata.csv", index=False)
+
+    features.main(input_dir=raw, output_dir=out)  # the `preprocess` stage itself
+    with Image.open(out / "images/a.jpg") as im:
         expected = np.asarray(im.convert("RGB"))
 
-    served = to_model_input(image, img_size=32, jpeg_quality=90)
-    assert served.mode == "RGB" and served.size == (32, 32)
+    p = load_params("preprocess")
+    with Image.open(raw / "images/a.png") as im:
+        served = to_model_input(im, p["img_size"], p["jpeg_quality"])
+    assert served.mode == "RGB" and served.size == (p["img_size"], p["img_size"])
     np.testing.assert_array_equal(np.asarray(served), expected)
 
 
