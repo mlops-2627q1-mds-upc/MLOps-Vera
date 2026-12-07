@@ -84,7 +84,7 @@ max-positional-arguments = 6
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "model: behavioural tests on the trained model and real data (need `dvc pull`)",
+    "model: tests of the trained model, alone and in the API, on real data (need `dvc pull`)",
 ]
 
 [dependency-groups]
