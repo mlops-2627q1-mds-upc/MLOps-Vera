@@ -103,7 +103,10 @@ def test_label_agrees_with_the_saved_classifier(predictor, bundle):
 
 def test_predict_batch_keeps_the_order_of_the_images(predictor):
     images = [_grey(200), _grey(20), _grey(130), _grey(90)]
-    assert predictor.predict_batch(images) == [predictor.predict(im) for im in images]
+    batch, single = predictor.predict_batch(images), [predictor.predict(im) for im in images]
+    assert [(p.label, p.threshold) for p in batch] == [(p.label, p.threshold) for p in single]
+    # Float rounding depends on the batch size and the CPU: the scores can differ by about 1e-8
+    assert [p.score for p in batch] == pytest.approx([p.score for p in single], abs=1e-6)
 
 
 def test_load_restores_the_saved_model(model_path):
