@@ -45,8 +45,9 @@ Based on [Cookiecutter Data Science](https://cookiecutter-data-science.drivendat
 │   ├── split.py           #   stage `split`
 │   ├── metadata.py        #   stage `image_metadata`
 │   ├── validate.py        #   stage `validate_data` (Great Expectations)
-│   └── modeling/          #   stages `embed`, `train`, `logo`, `learning_curve`;
-│                          #   `predict`: serving path (raw image -> decision)
+│   ├── modeling/          #   stages `embed`, `train`, `logo`, `learning_curve`;
+│   │                      #   `predict`: serving path (raw image -> decision)
+│   └── api/               #   REST API that serves the model (FastAPI)
 ├── models/                # Trained classifier (stage `train`, DVC)
 ├── notebooks/             # Exploratory data analysis
 ├── reports/               # LaTeX report, milestone write-ups, metrics/ (DVC metrics)
@@ -54,7 +55,7 @@ Based on [Cookiecutter Data Science](https://cookiecutter-data-science.drivendat
 ├── dvc.yaml / dvc.lock    # Pipeline definition and its locked state
 ├── params.yaml            # Pipeline hyper-parameters
 ├── pyproject.toml / uv.lock
-└── Makefile               # make requirements | data | train | validate | test | lint | qa
+└── Makefile               # make requirements | data | train | validate | api | test | lint | qa
 ```
 
 ## How to run
@@ -99,7 +100,32 @@ uv run dvc exp show -A
 Every stage logs a run to [MLflow](https://dagshub.com/AdriSegurao/MLOps-Vera.mlflow), including
 its CodeCarbon energy and emissions.
 
-**4. Quality checks.**
+**4. Serve the model** as a REST API. It needs the trained model of step 2
+(`models/classifier.joblib`) and downloads the CLIP weights (~350 MB) the first time.
+
+```bash
+make api                                                      # stop it with Ctrl+C
+curl --data-binary @photo.jpg http://localhost:8080/predict   # in another terminal
+```
+
+```json
+{"label": "ai_generated", "score": 0.86, "threshold": 0.57, "model_version": "b818d14"}
+```
+
+You can also upload an image in the browser, at <http://localhost:8080/docs>, where every endpoint
+is documented:
+
+| Endpoint | Answer |
+| --- | --- |
+| `POST /predict` | The label, the score (probability that the image is AI-generated), the threshold it is compared with and the model version (Git commit). The request body is the image file itself, not a form. |
+| `GET /health` | 200 while the service is running. |
+| `GET /ready` | 200 once the model is loaded, a few seconds after the start. Until then, or if it cannot be loaded (the log says why), `/ready` and `/predict` answer 503. |
+
+An invalid upload gets an error that says what is wrong: 415 if it is not a JPEG, PNG or WEBP file,
+413 if it exceeds 10 MB or 50 megapixels, and 400 if the image is damaged. Images are only
+processed in memory, never stored.
+
+**5. Quality checks.**
 
 ```bash
 make test       # pytest with coverage (model tests need `dvc pull`; skip them with -m "not model")
