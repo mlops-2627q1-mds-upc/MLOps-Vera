@@ -55,7 +55,9 @@ Based on [Cookiecutter Data Science](https://cookiecutter-data-science.drivendat
 ├── dvc.yaml / dvc.lock    # Pipeline definition and its locked state
 ├── params.yaml            # Pipeline hyper-parameters
 ├── pyproject.toml / uv.lock
-└── Makefile               # make requirements | data | train | validate | api | test | lint | qa
+├── Dockerfile             # Image of the API, with the classifier and the CLIP weights
+├── docker-compose.yml     # How the image runs on the VM
+└── Makefile               # make requirements | data | train | validate | api | docker-up | test | lint | qa
 ```
 
 ## How to run
@@ -124,6 +126,24 @@ is documented:
 An invalid upload gets an error that says what is wrong: 415 if it is not a JPEG, PNG or WEBP file,
 413 if it exceeds 10 MB or 50 megapixels, and 400 if the image is damaged. Images are only
 processed in memory, never stored.
+
+**Or serve it with Docker.** The image contains the classifier and the CLIP weights, so it needs
+no network once built, and it reports the commit it was built from as `model_version`:
+
+```bash
+uv run dvc pull models/classifier.joblib   # the image takes the classifier of your workspace
+make docker-up                             # build the image and start it in the background
+make docker-down                           # stop it
+```
+
+`make docker-up` returns once the service is ready, on the same port 8080. It uses
+[`docker-compose.yml`](docker-compose.yml), which runs the service as on the VM: it restarts after
+a crash, cannot write to disk and gets at most 2 GB of memory. CI publishes the image of every
+commit of `main` to the GitHub Container Registry, so the VM only needs Docker and this file:
+
+```bash
+TAG=<commit> docker compose up -d --no-build   # TAG=latest (the default) is the last one of main
+```
 
 **5. Quality checks.**
 
