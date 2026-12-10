@@ -543,7 +543,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "No alert is firing"
+        },
         "overrides": []
       },
       "options": {
@@ -819,6 +821,11 @@
         "orientation": "vertical",
         "displayMode": "gradient",
         "showUnfilled": true,
+        "valueMode": "hidden",
+        "namePlacement": "top",
+        "text": {
+          "titleSize": 9
+        },
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -1218,7 +1225,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
+          "unit": "sci",
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 10,
@@ -1480,7 +1487,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "min(node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{fstype!~\"tmpfs|overlay\"})",
+          "expr": "min(node_filesystem_avail_bytes{fstype=~\"ext4|xfs|btrfs\"} / node_filesystem_size_bytes{fstype=~\"ext4|xfs|btrfs\"})",
           "legendFormat": "disk",
           "refId": "B"
         }
