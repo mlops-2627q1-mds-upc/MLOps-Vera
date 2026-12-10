@@ -3,6 +3,8 @@
 #   lint         ruff, pylint, the DVC pipeline definition and dvc.lock
 #   tests        the tests with coverage >= 80% (except the model tests), then Pynblint
 #   model-tests  the model tests, on the model and data pulled from DagsHub with DVC
+#   docker       builds the image of the API and tries it with Docker Compose; on main, once the
+#                other jobs pass, publishes it to the GitHub Container Registry
 name: CI
 
 on:
@@ -111,3 +113,115 @@ jobs:
             echo "::error::Some model tests were skipped (missing DVC data or CLIP weights)"
             exit 1
           fi
+
+  docker:
+    name: Docker image
+    # Needs the DagsHub secrets to pull the classifier, like the model tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/mlops-vera
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.12"
+      - name: Install the locked dependencies
+        run: uv sync --locked
+      - name: Give DVC access to DagsHub
+        env:
+          DAGSHUB_USERNAME: ${{ secrets.DAGSHUB_USERNAME }}
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          if [ -z "$DAGSHUB_USERNAME" ] || [ -z "$DAGSHUB_TOKEN" ]; then
+            echo "::error::Add the DAGSHUB_USERNAME and DAGSHUB_TOKEN repository secrets (see CONTRIBUTING.md)"
+            exit 1
+          fi
+          uv run dvc remote modify origin --local auth basic
+          uv run dvc remote modify origin --local user "$DAGSHUB_USERNAME"
+          uv run dvc remote modify origin --local password "$DAGSHUB_TOKEN"
+      # The image contains the classifier of dvc.lock, which `make lockcheck` ties to the code
+      - name: Pull the classifier
+        run: uv run dvc pull models/classifier.joblib
+      - name: Name the image after the commit
+        run: echo "TAG=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v4.4.1
+      # The layers of the dependencies and of the CLIP weights (~1.5 GB) come from the cache of
+      # GitHub Actions, so a change of the code only rebuilds the last layers
+      - name: Build the image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          build-args: MODEL_VERSION=${{ env.TAG }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # Starts the image as on the VM (docker-compose.yml) and waits until it is healthy, that
+      # is, until /ready answers 200: the model loads without any network access
+      - name: Start the service with Docker Compose
+        run: docker compose up --no-build --detach --wait --wait-timeout 120
+      - name: Classify an image through the API
+        run: |
+          answer=$(curl --fail-with-body --silent --show-error \
+            --data-binary @reports/images/upc-positiu-p3005.png http://localhost:8080/predict)
+          echo "$answer"
+          echo "$answer" | jq -e --arg tag "$TAG" \
+            '(.label == "real" or .label == "ai_generated") and .model_version == $tag'
+      - name: Show the logs of the service
+        if: always()
+        run: docker compose logs
+      - name: Report the size of the image
+        run: |
+          docker image ls "$IMAGE:$TAG" --format '{{.Repository}}:{{.Tag}} {{.Size}}' \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish the image
+    # Only what reaches main, and only if every check passed
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [lint, tests, model-tests, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/mlops-vera
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.12"
+      - name: Install the locked dependencies
+        run: uv sync --locked
+      - name: Pull the classifier from DagsHub
+        env:
+          DAGSHUB_USERNAME: ${{ secrets.DAGSHUB_USERNAME }}
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          uv run dvc remote modify origin --local auth basic
+          uv run dvc remote modify origin --local user "$DAGSHUB_USERNAME"
+          uv run dvc remote modify origin --local password "$DAGSHUB_TOKEN"
+          uv run dvc pull models/classifier.joblib
+      - name: Name the image after the commit
+        run: echo "TAG=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The same build as the docker job, so every layer comes from the cache. Each release keeps
+      # its commit as tag, so the VM can go back to any of them (NFR-11); `latest` is main
+      - name: Build and push the image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ env.TAG }}
+            ${{ env.IMAGE }}:latest
+          build-args: MODEL_VERSION=${{ env.TAG }}
+          cache-from: type=gha
