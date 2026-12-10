@@ -1593,9 +1593,7 @@ version = "0.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "codecarbon" },
-    { name = "dvc" },
     { name = "fastapi" },
-    { name = "great-expectations" },
     { name = "huggingface-hub" },
     { name = "joblib" },
     { name = "loguru" },
@@ -1605,11 +1603,9 @@ dependencies = [
     { name = "open-clip-torch" },
     { name = "pandas" },
     { name = "pillow" },
-    { name = "pip" },
     { name = "pyarrow" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
-    { name = "ruff" },
     { name = "scikit-learn" },
     { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.14.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
@@ -1627,14 +1623,18 @@ dev = [
     { name = "pylint" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "ruff" },
+]
+pipeline = [
+    { name = "dvc" },
+    { name = "great-expectations" },
+    { name = "pip" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "codecarbon", specifier = ">=3.3.1" },
-    { name = "dvc", specifier = ">=3.67.1" },
     { name = "fastapi", specifier = ">=0.141.1" },
-    { name = "great-expectations", specifier = ">=1.24.0" },
     { name = "huggingface-hub", specifier = ">=2.0.0" },
     { name = "joblib", specifier = ">=1.6.0" },
     { name = "loguru" },
@@ -1644,11 +1644,9 @@ requires-dist = [
     { name = "open-clip-torch", specifier = ">=3.3.0" },
     { name = "pandas", specifier = ">=3.0.6" },
     { name = "pillow", specifier = ">=12.3.0" },
-    { name = "pip" },
     { name = "pyarrow", specifier = ">=25.0.1" },
     { name = "python-dotenv" },
     { name = "pyyaml", specifier = ">=6.0.3" },
-    { name = "ruff" },
     { name = "scikit-learn", specifier = ">=1.9.1" },
     { name = "torch", marker = "sys_platform != 'darwin'", specifier = ">=2.14.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'", specifier = ">=2.14.0" },
@@ -1666,6 +1664,12 @@ dev = [
     { name = "pylint", specifier = ">=4.0.8" },
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "pytest-cov", specifier = ">=6.0" },
+    { name = "ruff" },
+]
+pipeline = [
+    { name = "dvc", specifier = ">=3.67.1" },
+    { name = "great-expectations", specifier = ">=1.24.0" },
+    { name = "pip" },
 ]
 
 [[package]]
