@@ -83,9 +83,10 @@ drift:
   # each of the first principal components of the backbone features (fitted on the train split),
   # between the last served images and the train images. Prediction drift: a KS test between
   # their scores and the scores of the validation split, which the head was not trained on.
-  # The siblings of a caption show the same scene, so the reference keeps one image per caption:
-  # with all of them, the test takes 6 near-copies for 6 independent images and flags windows of
-  # held-out images 11-17% of the time instead of 3%.
+  # The images of a caption (about 10: real photos and the images of the five generators) show
+  # the same scene, so the reference keeps one image per caption: with all of them, the test
+  # takes near-copies for independent images and flags windows of held-out images 11-17% of the
+  # time instead of 3%.
   # 8 components: 3% false alarms on held-out windows; with 16 or 32, 5-9%.
   n_components: 8
   # Last served images compared with the reference, and how often (every `check_every` new ones)
