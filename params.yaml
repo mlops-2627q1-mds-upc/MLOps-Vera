@@ -77,3 +77,22 @@ learning_curve:
   # is averaged over `n_seeds` random draws of captions.
   fractions: [0.1, 0.25, 0.5, 0.75, 1.0]
   n_seeds: 5
+
+drift:
+  # Reference of the drift monitoring (Milestone 6). Feature drift: a Kolmogorov-Smirnov test on
+  # each of the first principal components of the backbone features (fitted on the train split),
+  # between the last served images and the train images. Prediction drift: a KS test between
+  # their scores and the scores of the validation split, which the head was not trained on.
+  # The siblings of a caption show the same scene, so the reference keeps one image per caption:
+  # with all of them, the test takes 6 near-copies for 6 independent images and flags windows of
+  # held-out images 11-17% of the time instead of 3%.
+  # 8 components: 3% false alarms on held-out windows; with 16 or 32, 5-9%.
+  n_components: 8
+  # Last served images compared with the reference, and how often (every `check_every` new ones)
+  window: 200
+  check_every: 50
+  p_val: 0.05           # significance of each test, before the Bonferroni correction
+  # Windows of held-out images (no drift) drawn to estimate how often the check gives a false
+  # alarm with these settings
+  n_false_alarm_windows: 500
+  seed: 42
