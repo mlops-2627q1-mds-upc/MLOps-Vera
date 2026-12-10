@@ -91,6 +91,22 @@ validate:
 api:
 	uv run uvicorn mlops_vera.api.app:app --port 8080
 
+## Build the Docker image of the API (first: `uv run dvc pull models/classifier.joblib`)
+.PHONY: docker-build
+docker-build:
+	MODEL_VERSION=$$(git describe --always --dirty --exclude='*') docker compose build
+
+## Build the image and start the API in Docker on http://localhost:8080, in the background
+.PHONY: docker-up
+docker-up: docker-build
+	docker compose up -d --wait
+	@echo ">>> The API is ready on http://localhost:8080/docs (logs: docker compose logs -f)"
+
+## Stop the API started with `make docker-up`
+.PHONY: docker-down
+docker-down:
+	docker compose down
+
 ## Run all tests with coverage, failing below 80% (NFR-3; `-m "not model"` skips the model tests)
 .PHONY: test
 test:

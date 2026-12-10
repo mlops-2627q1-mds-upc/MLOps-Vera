@@ -1,0 +1,36 @@
+# The prediction service, as it runs on the VM. From the repository root:
+#
+#   make docker-up      # build the image and start it on http://localhost:8080 (see /docs)
+#   make docker-down    # stop it
+#
+# Without `build`, `docker compose pull` gets the image that CI published for `main`.
+
+name: mlops-vera
+
+services:
+  api:
+    image: ${IMAGE:-ghcr.io/mlops-2627q1-mds-upc/mlops-vera}:${TAG:-latest}
+    build:
+      context: .
+      args:
+        MODEL_VERSION: ${MODEL_VERSION:-unknown}
+    ports:
+      - "8080:8080"
+    # NFR-6: Docker restarts the service after a crash, and when the VM restarts
+    restart: unless-stopped
+    # NFR-7: the service cannot write anywhere, so an upload cannot end up on disk
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # The VM has 4 GB: enough for the service (1.3 GB at its peak) and the monitoring stack
+    mem_limit: 2g
+    # Keep at most 30 MB of logs on the VM's 20 GB disk
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
