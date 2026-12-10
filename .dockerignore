@@ -1,4 +1,5 @@
-# The image gets only what the service needs. Everything else stays out of the build context:
+# The image of the API gets only what it needs (the drift service has
+# monitoring/drift/Dockerfile.dockerignore). Everything else stays out of the build context:
 # the data, the notebooks, the reports, .env with its tokens, the virtual environment...
 *
 
