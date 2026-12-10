@@ -1,0 +1,9 @@
+# The dashboards of monitoring/grafana/dashboards, versioned in Git: edits in the UI are not kept
+apiVersion: 1
+providers:
+  - name: MLOps-Vera
+    folder: MLOps-Vera
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

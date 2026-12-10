@@ -1,0 +1,9 @@
+{
+  "n_reference_features": 560,
+  "n_reference_scores": 1254,
+  "n_components": 8,
+  "explained_variance": 0.3353040814399719,
+  "reference_ai_share": 0.7783094098883573,
+  "false_alarm_rate_features": 0.026,
+  "false_alarm_rate_scores": 0.052
+}

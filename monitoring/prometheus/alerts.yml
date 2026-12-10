@@ -1,0 +1,165 @@
+# Alert rules of Milestone 6. Each one says what is wrong, which requirement it protects and what
+# to check first. They show up in Prometheus (http://localhost:9090/alerts) and in Grafana.
+# `make monitoring-check` validates this file with promtool, and CI does too.
+groups:
+  - name: availability
+    rules:
+      - alert: ApiDown
+        expr: up{job="api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: The API has not answered Prometheus for 2 minutes
+          description: >-
+            NFR-6: Docker restarts the API after a crash within a minute, so it is still down
+            after two. Check `docker compose ps` and `docker compose logs api`.
+
+      - alert: ModelNotReady
+        expr: vera_model_ready == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: The API runs but cannot predict
+          description: >-
+            NFR-8 and NFR-9: the model should load within a minute, and until then /predict
+            answers 503. The log of the API says why the model could not be loaded.
+
+      - alert: DriftServiceDown
+        expr: up{job="drift"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The drift service is down, so drift is not being checked
+          description: >-
+            The API still answers, but nobody compares its images with the training images.
+            Check `docker compose logs drift`.
+
+  - name: performance
+    rules:
+      - alert: SlowPredictions
+        expr: >-
+          histogram_quantile(0.95,
+            sum by (le) (rate(vera_http_request_duration_seconds_bucket{handler="/predict"}[5m]))
+          ) > 0.3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "95% of the predictions take more than 300 ms: {{ $value | humanizeDuration }}"
+          description: >-
+            NFR-8 asks for 300 ms. Look at the CPU of the VM and at the number of requests in
+            progress: the API classifies one image at a time, so a burst of requests queues up.
+
+      - alert: ServerErrors
+        expr: >-
+          sum(rate(vera_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(vera_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the requests fail with a 5xx error"
+          description: >-
+            NFR-6: an invalid input gets a 4xx error, never a 5xx. A 503 means that the model is
+            not loaded; any other 5xx is a bug: see the log of the API.
+
+      - alert: ManyRejectedUploads
+        expr: >-
+          sum(rate(vera_http_requests_total{handler="/predict", status=~"4.."}[15m]))
+            / sum(rate(vera_http_requests_total{handler="/predict"}[15m])) > 0.5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the uploads are refused"
+          description: >-
+            Clients keep sending files that the API refuses (415 type, 413 size, 400 damaged):
+            the dashboard shows which status. Maybe a client sends forms instead of the file.
+
+  - name: resources
+    rules:
+      - alert: ApiMemoryHigh
+        expr: process_resident_memory_bytes{job="api"} > 1.6e9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The API uses {{ $value | humanize1024 }}B of its 2 GB"
+          description: >-
+            At 2 GB Docker kills it. Large images take about 400 MB each while they are
+            processed; check the upload sizes and the requests in progress.
+
+      - alert: HostMemoryHigh
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of the memory of the VM is free"
+
+      - alert: HostDiskAlmostFull
+        expr: >-
+          node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"}
+            / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs"} < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.mountpoint }} has only {{ $value | humanizePercentage }} free"
+          description: >-
+            The VM has 20 GB. Old Docker images are the usual cause: `docker image prune`.
+
+      - alert: HostCpuBusy
+        expr: 1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The CPU of the VM is {{ $value | humanizePercentage }} busy"
+
+  - name: model
+    rules:
+      # A check is every 50 predictions over the last 200, so one flagged check can be chance
+      # (about 3% of them without drift): the alert waits for 15 minutes of drift.
+      - alert: FeatureDrift
+        expr: vera_drift_detected{test="features"} == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: The served images differ from the training images
+          description: >-
+            {{ with query "vera_drift_drifted_components" }}{{ . | first | value }}{{ end }} of
+            the principal components of the CLIP features have drifted. The model was only
+            tested on COCO-like photos and the five generators of Defactify: new generators,
+            edited or compressed images make its scores unreliable. Look at what users send,
+            then collect labelled examples and retrain (see the report, feedback loop).
+
+      - alert: PredictionDrift
+        expr: vera_drift_detected{test="scores"} == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: The model answers differently than on the validation split
+          description: >-
+            The share of AI-generated decisions is
+            {{ with query "vera_drift_ai_share{sample=\"window\"}" }}{{ . | first | value | humanizePercentage }}{{ end }}
+            against
+            {{ with query "vera_drift_ai_share{sample=\"reference\"}" }}{{ . | first | value | humanizePercentage }}{{ end }}
+            on the validation split. Either users send other images (see FeatureDrift) or the
+            mix of real and generated images changed.
+
+      - alert: DriftNotChecked
+        expr: time() - vera_drift_last_check_timestamp_seconds > 86400
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: No drift check in the last day
+          description: >-
+            The window needs 200 predictions; with little traffic, the drift of the last day
+            is unknown.

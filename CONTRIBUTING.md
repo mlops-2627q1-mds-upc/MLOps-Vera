@@ -107,18 +107,19 @@ Use `uv run ruff format .` to fix formatting and `uv run ruff check --fix .` to 
 
 ## Continuous integration
 
-GitHub Actions runs the same checks on every pull request and on every push to `main` (`.github/workflows/ci.yml`). Four jobs run in parallel, and their results appear at the bottom of the pull request:
+GitHub Actions runs the same checks on every pull request and on every push to `main` (`.github/workflows/ci.yml`). Five jobs run in parallel, and their results appear at the bottom of the pull request:
 
 - **Lint**: `uv sync --locked`, ruff, pylint (which fails on any error, or below 9.5/10; NFR-3), `dvc dag` and `make lockcheck`, so the model and the metrics on DagsHub always come from the code and the parameters in Git. Both DVC checks need no data.
 - **Tests**: `pytest -m "not model"` with coverage, then Pynblint. The job fails below 80% coverage (NFR-3), and the coverage table is in the summary of the run.
 - **Model tests**: pulls the trained model, the embeddings, the splits and the raw images from DagsHub with DVC, then runs `pytest -m model`: the tests of the trained model and the end-to-end tests of the API. The job fails if any of them is skipped. Without a cache, the job downloads about 600 MB from DagsHub (1.5 minutes on GitHub's runners) and takes about 4 minutes; later runs restore the data and the CLIP weights from the GitHub Actions cache.
-- **Docker image**: pulls the classifier, builds the image of the API (`Dockerfile`), starts it with `docker compose up --wait`, which waits until `/ready` answers, and classifies an image through `POST /predict`. The size of the image is in the summary of the run. The layers of the dependencies and of the CLIP weights come from the GitHub Actions cache.
+- **Drift service tests**: the tests of the drift service (`monitoring/drift`), with coverage, in its own environment: Alibi Detect needs numpy < 2.
+- **Docker images**: checks the Prometheus configuration and its alert rules with promtool, pulls the classifier and the drift reference, builds the images of the API (`Dockerfile`) and of the drift service (`monitoring/drift/Dockerfile`), and starts the whole stack with `docker compose up --wait`, which waits until `/ready` answers. Then it classifies an image through `POST /predict` and checks that the prediction reached the drift service, that Prometheus collects all four targets and that Grafana has the dashboard. The size of the images is in the summary of the run. The layers of the dependencies and of the CLIP weights come from the GitHub Actions cache.
 
-On `main`, once the four jobs pass, a fifth job, **Publish the image**, pushes the image to the GitHub Container Registry as `ghcr.io/mlops-2627q1-mds-upc/mlops-vera`, tagged with the short commit and with `latest`. The VM runs one of these images (see the README), so every release can be deployed again by its commit.
+On `main`, once the five jobs pass, a sixth job, **Publish the images**, pushes both images to the GitHub Container Registry as `ghcr.io/mlops-2627q1-mds-upc/mlops-vera` and `ghcr.io/mlops-2627q1-mds-upc/mlops-vera-drift`, tagged with the short commit and with `latest`. The VM runs one of these images (see the README), so every release can be deployed again by its commit.
 
 Do not merge a pull request while a check is failing. To find the cause, open the log of the failing job and run the same command locally.
 
-The model tests and the Docker image need two repository secrets, which a repository admin adds under Settings → Secrets and variables → Actions: `DAGSHUB_USERNAME` and `DAGSHUB_TOKEN` (a DagsHub access token). Pull requests from forks receive no secrets, so this job does not run for them.
+The model tests and the Docker images need two repository secrets, which a repository admin adds under Settings → Secrets and variables → Actions: `DAGSHUB_USERNAME` and `DAGSHUB_TOKEN` (a DagsHub access token). Pull requests from forks receive no secrets, so this job does not run for them.
 
 ## Data and credentials
 

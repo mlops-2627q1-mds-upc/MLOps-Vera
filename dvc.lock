@@ -606,3 +606,58 @@ stages:
       hash: md5
       md5: e8d97d32f183640097aa0e02eac2d088
       size: 615
+  drift_reference:
+    cmd: python -m mlops_vera.monitoring.reference
+    deps:
+    - path: data/processed/embeddings
+      hash: md5
+      md5: 7555c32ba49cc55ecfe988caa564b3ad.dir
+      size: 16956065
+      nfiles: 4
+    - path: data/processed/splits
+      hash: md5
+      md5: d251caf379d9996e995eee59ff9983b0.dir
+      size: 1074722
+      nfiles: 3
+    - path: mlops_vera/config.py
+      hash: md5
+      md5: 96018a1431a0cc2b6bd25acd02c0e9f3
+      size: 1624
+    - path: mlops_vera/modeling/captions.py
+      hash: md5
+      md5: f2fcd746d07d22d50c4bce8a0ec01987
+      size: 776
+    - path: mlops_vera/modeling/train.py
+      hash: md5
+      md5: 341f49d77795d816294d43aeb67227f9
+      size: 8203
+    - path: mlops_vera/monitoring/reference.py
+      hash: md5
+      md5: 948a8dc778f24f5e351a50a95a179a32
+      size: 6518
+    - path: mlops_vera/tracking.py
+      hash: md5
+      md5: 6f44ad033abb8c3be8105ae775b0f7bb
+      size: 5865
+    - path: models/classifier.joblib
+      hash: md5
+      md5: 9e232ba7a8e63d55d60402e1a7aeeb27
+      size: 16024
+    params:
+      params.yaml:
+        drift:
+          n_components: 8
+          window: 200
+          check_every: 50
+          p_val: 0.05
+          n_false_alarm_windows: 500
+          seed: 42
+    outs:
+    - path: models/drift_reference.npz
+      hash: md5
+      md5: bfb5620ba21c8a05de0e903c336bfbb7
+      size: 43404
+    - path: reports/metrics/drift_reference.json
+      hash: md5
+      md5: 858891da43b6ed09c327e5c0cdd99747
+      size: 246

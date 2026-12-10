@@ -1,0 +1,27 @@
+# Drift service of Milestone 6: its own environment, because Alibi Detect needs numpy < 2,
+# pandas < 3 and Pillow < 11, and the package `mlops_vera` needs newer versions of all three.
+[project]
+name = "vera-drift"
+version = "0.1.0"
+description = "Drift detection on the predictions of MLOps-Vera, with Alibi Detect"
+requires-python = "~=3.12.0"
+dependencies = [
+    "alibi-detect>=0.13.0",
+    "fastapi>=0.115",
+    "prometheus-client>=0.21",
+    "uvicorn>=0.30",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.27",
+    "pytest>=8.0",
+    "pytest-cov>=6.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

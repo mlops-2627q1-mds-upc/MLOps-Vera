@@ -47,8 +47,10 @@ Based on [Cookiecutter Data Science](https://cookiecutter-data-science.drivendat
 │   ├── validate.py        #   stage `validate_data` (Great Expectations)
 │   ├── modeling/          #   stages `embed`, `train`, `logo`, `learning_curve`;
 │   │                      #   `predict`: serving path (raw image -> decision)
-│   └── api/               #   REST API that serves the model (FastAPI)
-├── models/                # Trained classifier (stage `train`, DVC)
+│   ├── api/               #   REST API that serves the model (FastAPI), with its metrics
+│   └── monitoring/        #   stage `drift_reference`; `traffic`: test traffic for the monitoring
+├── monitoring/            # Drift service (Alibi Detect), Prometheus and its alerts, Grafana
+├── models/                # Trained classifier and drift reference (DVC)
 ├── notebooks/             # Exploratory data analysis
 ├── reports/               # LaTeX report, milestone write-ups, metrics/ (DVC metrics)
 ├── tests/                 # Pytest suite: unit tests (offline) and model tests (need dvc pull)
@@ -56,7 +58,7 @@ Based on [Cookiecutter Data Science](https://cookiecutter-data-science.drivendat
 ├── params.yaml            # Pipeline hyper-parameters
 ├── pyproject.toml / uv.lock
 ├── Dockerfile             # Image of the API, with the classifier and the CLIP weights
-├── docker-compose.yml     # How the image runs on the VM
+├── docker-compose.yml     # How the API and its monitoring run on the VM
 └── Makefile               # make requirements | data | train | validate | api | docker-up | test | lint | qa
 ```
 
@@ -127,19 +129,21 @@ An invalid upload gets an error that says what is wrong: 415 if it is not a JPEG
 413 if it exceeds 10 MB or 50 megapixels, and 400 if the image is damaged. Images are only
 processed in memory, never stored.
 
-**Or serve it with Docker.** The image contains the classifier and the CLIP weights, so it needs
-no network once built, and it reports the commit it was built from as `model_version`:
+**Or serve it with Docker, with its monitoring.** The image of the API contains the classifier
+and the CLIP weights, so it needs no network once built, and it reports the commit it was built
+from as `model_version`:
 
 ```bash
-uv run dvc pull models/classifier.joblib   # the image takes the classifier of your workspace
-make docker-up                             # build the image and start it in the background
-make docker-down                           # stop it
+uv run dvc pull models/classifier.joblib models/drift_reference.npz   # what the images contain
+make docker-up                                                       # build and start everything
+make docker-down                                                     # stop it
 ```
 
-`make docker-up` returns once the service is ready, on the same port 8080. It uses
-[`docker-compose.yml`](docker-compose.yml), which runs the service as on the VM: it restarts after
-a crash, cannot write to disk and gets at most 2 GB of memory. CI publishes the image of every
-commit of `main` to the GitHub Container Registry, so the VM only needs Docker and this file:
+`make docker-up` returns once the API is ready, on the same port 8080, with its monitoring (see
+step 6). It uses [`docker-compose.yml`](docker-compose.yml), which runs the services as on the VM:
+they restart after a crash and cannot write to disk, and the API gets at most 2 GB of memory. CI
+publishes the images of every commit of `main` to the GitHub Container Registry, so the VM only
+needs Docker, this file and the `monitoring/` folder:
 
 ```bash
 TAG=<commit> docker compose up -d --no-build   # TAG=latest (the default) is the last one of main
@@ -155,7 +159,26 @@ make qa         # lint, data validation, tests, notebook lint and the dvc.lock c
 ```
 
 The same checks run on every pull request with GitHub Actions, see
-[Continuous integration](CONTRIBUTING.md#continuous-integration).
+[Continuous integration](CONTRIBUTING.md#continuous-integration). The drift service has its own
+environment and tests: `make test-drift`.
+
+**6. Monitoring.** `make docker-up` also starts:
+
+| Service | What it does |
+| --- | --- |
+| [Grafana](http://localhost:3000) | Dashboard *MLOps-Vera*: availability, latency against the 300 ms of NFR-8, errors, decisions, distribution of the scores, drift and resources. Anonymous read-only access; the admin password is `GRAFANA_ADMIN_PASSWORD` in `.env`. |
+| [Prometheus](http://localhost:9090/alerts) | Collects the metrics of the API (`/metrics`), of the drift service and of the machine (node-exporter) every 15 s, and evaluates the [alert rules](monitoring/prometheus/alerts.yml): each says what is wrong and what to check first. |
+| Drift service | [Alibi Detect](monitoring/drift/drift_service.py) compares the last 200 images that the API classified with the training images (KS tests on the principal components of their CLIP features) and their scores with those of the validation split, every 50 images. The API sends it the features and the score of each image, never the image. |
+
+The drift service compares with `models/drift_reference.npz`, which the DVC stage
+`drift_reference` builds (`make drift-reference`) and which also estimates its false alarm rate
+(`reports/metrics/drift_reference.json`). To see the monitoring react, send held-out images,
+unchanged or edited:
+
+```bash
+make traffic              # 300 images like the training images: no drift
+make traffic SHIFT=blur   # blurred (or dark, grayscale, noise, small): drift within 200 images
+```
 
 ## Licence
 

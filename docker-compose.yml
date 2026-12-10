@@ -1,14 +1,34 @@
-# The prediction service, as it runs on the VM. From the repository root:
+# The prediction service and its monitoring, as they run on the VM. From the repository root:
 #
-#   make docker-up      # build the image and start it on http://localhost:8080 (see /docs)
+#   make docker-up      # build the images and start everything (see the URLs below)
 #   make docker-down    # stop it
 #
-# Without `build`, `docker compose pull` gets the image that CI published for `main`.
+#   http://localhost:8080/docs   the API
+#   http://localhost:3000        Grafana: dashboard "MLOps-Vera" (anonymous read-only access)
+#   http://localhost:9090        Prometheus and its alerts (only from the machine itself)
+#
+# Without `build`, `docker compose pull` gets the images that CI published for `main`.
+# Settings: copy .env.example to .env (git-ignored); Compose reads it.
 
 name: mlops-vera
 
+# Shared by every service: restart after a crash and when the VM restarts (NFR-6), no
+# privileges, and at most 30 MB of logs each on the VM's 20 GB disk
+x-service: &service
+  restart: unless-stopped
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
 services:
   api:
+    <<: *service
     image: ${IMAGE:-ghcr.io/mlops-2627q1-mds-upc/mlops-vera}:${TAG:-latest}
     build:
       context: .
@@ -16,21 +36,82 @@ services:
         MODEL_VERSION: ${MODEL_VERSION:-unknown}
     ports:
       - "8080:8080"
-    # NFR-6: Docker restarts the service after a crash, and when the VM restarts
-    restart: unless-stopped
+    environment:
+      # Every prediction is also sent to the drift service, after the client has its answer
+      DRIFT_URL: http://drift:8000/observations
     # NFR-7: the service cannot write anywhere, so an upload cannot end up on disk
     read_only: true
     tmpfs:
       - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    # The VM has 4 GB: enough for the service (1.3 GB at its peak) and the monitoring stack
+    # The VM has 4 GB: 2 for the API (1.3 GB at its peak), about 1 for the monitoring
     mem_limit: 2g
-    # Keep at most 30 MB of logs on the VM's 20 GB disk
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
+
+  # Alibi Detect: compares the last 200 served images with the training images (Milestone 6)
+  drift:
+    <<: *service
+    image: ${IMAGE:-ghcr.io/mlops-2627q1-mds-upc/mlops-vera}-drift:${TAG:-latest}
+    build:
+      context: .
+      dockerfile: monitoring/drift/Dockerfile
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m
+    # Not published: only the API (and Prometheus) reach it, through the network of Compose
+
+  prometheus:
+    <<: *service
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # 15 days or 1 GB of metrics, whichever comes first, on the VM's 20 GB disk
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=1GB
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    # Only from the VM itself (SSH tunnel): Prometheus has no login
+    ports:
+      - "127.0.0.1:9090:9090"
+    mem_limit: 512m
+
+  grafana:
+    <<: *service
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Set GRAFANA_ADMIN_PASSWORD in .env on the VM: the default is only for a laptop
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      # Anyone with the URL can see the dashboard, nobody can change it without the password
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/vera.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    # On the VM, set GRAFANA_PORT=8081 in .env: the FIB forwards its public ports to 8080-8089
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      - prometheus
+    mem_limit: 256m
+
+  # CPU, memory, disk and network of the machine
+  node-exporter:
+    <<: *service
+    image: prom/node-exporter:v1.9.1
+    command:
+      - --path.rootfs=/host
+    pid: host
+    volumes:
+      - /:/host:ro
+    mem_limit: 64m
+
+volumes:
+  prometheus-data:
+  grafana-data:
