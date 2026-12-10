@@ -108,3 +108,16 @@ def test_main_prints_one_json_line_per_image(tmp_path, capsys, model_path):
         (str(paths[1]), "ai_generated"),
     ]
     assert all(line["threshold"] == THRESHOLD for line in lines)
+
+
+def test_predictions_carry_the_features_of_the_image_for_the_monitoring(predictor):
+    images = [_grey(10), _grey(245)]
+    predictions = predictor.predict_batch(images)
+    np.testing.assert_array_equal(
+        np.stack([p.features for p in predictions]), predictor.embed(images)
+    )
+    assert predictions[0].decision() == {
+        "label": predictions[0].label,
+        "score": predictions[0].score,
+        "threshold": THRESHOLD,
+    }

@@ -13,7 +13,7 @@ Images are only processed in memory, never written to disk (NFR-7). The API load
     python -m mlops_vera.modeling.predict path/to/image.jpg
 """
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, field
 import io
 import json
 from pathlib import Path
@@ -43,6 +43,13 @@ class Prediction:
     label: str
     score: float
     threshold: float
+    # Backbone features of the image, which the drift monitoring compares with the training
+    # images (Milestone 6). Not part of the decision, so not compared either.
+    features: np.ndarray | None = field(default=None, repr=False, compare=False)
+
+    def decision(self) -> dict:
+        """The decision alone, as the API returns it."""
+        return {"label": self.label, "score": self.score, "threshold": self.threshold}
 
 
 def to_model_input(image: Image.Image, img_size: int, jpeg_quality: int) -> Image.Image:
@@ -83,10 +90,12 @@ class Predictor:
 
     def predict_batch(self, images: list[Image.Image]) -> list[Prediction]:
         """Decisions on raw images, in order."""
-        scores = self.classifier.predict_proba(self.embed(images))[:, 1]
+        features = self.embed(images)
+        scores = self.classifier.predict_proba(features)[:, 1]
         # Same rule as the saved classifier's predict(), which only returns the label
         return [
-            Prediction(LABELS[int(s >= self.threshold)], float(s), self.threshold) for s in scores
+            Prediction(LABELS[int(s >= self.threshold)], float(s), self.threshold, f)
+            for s, f in zip(scores, features, strict=True)
         ]
 
     def predict(self, image: Image.Image) -> Prediction:
@@ -101,7 +110,7 @@ def main(images: list[Path], model_path: Path = CLASSIFIER_PATH):
     for path in images:
         with Image.open(path) as im:
             prediction = predictor.predict(im)
-        print(json.dumps({"image": str(path)} | asdict(prediction)))
+        print(json.dumps({"image": str(path)} | prediction.decision()))
 
 
 if __name__ == "__main__":
