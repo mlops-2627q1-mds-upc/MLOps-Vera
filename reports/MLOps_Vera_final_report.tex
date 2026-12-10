@@ -1,0 +1,615 @@
+% =====================================================================
+%  MLOps (UPC 2026-27 Q1) - Team Vera - Final report (Milestones 4-6)
+%  Structure of the official Atenea template. Milestones 1-3 were delivered and evaluated in the
+%  initial report (MLOps_Vera_report.tex), so this report only covers Milestones 4-6.
+%  Red text in brackets (\fillin) = still to be completed by the team.
+% =====================================================================
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage[tableposition=bottom]{caption}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\fillin}[1]{\textcolor{red}{[#1]}}  % to be completed by the team
+\newlength{\figbleed}\setlength{\figbleed}{1.2cm}  % how far wide figures extend into each side margin
+\newsavebox{\widefigbox}
+\newenvironment{widefig}  % figure content set wider than the text, centred over it
+  {\begin{lrbox}{\widefigbox}\begin{minipage}{\dimexpr\linewidth+2\figbleed\relax}\centering}
+  {\end{minipage}\end{lrbox}\makebox[\linewidth][c]{\usebox{\widefigbox}}}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.2}
+\renewcommand{\topfraction}{0.85}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.8}
+\setlength{\emergencystretch}{3em}  % long code names may stretch a line instead of overflowing it
+
+\begin{document}
+
+% ============================ COVER PAGE ============================
+\pagenumbering{Alph}  % not shown: keeps the cover's PDF page label apart from the report's
+\begin{titlepage}
+\centering
+\vspace*{1cm}
+\includegraphics[width=0.55\textwidth]{images/upc-positiu-p3005.png}\par
+\vspace{1.5cm}
+{\large\scshape Machine Learning Systems in Production (MLOps)\par}
+\vspace{0.3cm}
+{\normalsize Master in Data Science\par}
+\vfill
+{\Huge\bfseries Detecting Real vs.\ AI-Generated Images\par}
+\vspace{0.5cm}
+{\large\itshape Final deliverable --- Milestones 4--6\par}
+\vfill
+{\large\bfseries Team Vera\par}
+\vspace{0.5cm}
+{\small
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llll@{}}
+\toprule
+\textbf{Surname} & \textbf{Name} & \textbf{UPC e-mail} & \textbf{GitHub account} \\
+\midrule
+Bazarchi    & Arman    & \href{mailto:arman.bazarchi@estudiantat.upc.edu}{arman.bazarchi@estudiantat.upc.edu} & \href{https://github.com/armanbzi}{armanbzi} \\
+Rodr\'iguez & Pablo    & \href{mailto:pablo.rodriguez.elvira@estudiantat.upc.edu}{pablo.rodriguez.elvira@estudiantat.upc.edu} & \href{https://github.com/PabloRodriguezElvira}{PabloRodriguezElvira} \\
+Segura      & Adri\'an & \href{mailto:adrian.segura.onorato@estudiantat.upc.edu}{adrian.segura.onorato@estudiantat.upc.edu} & \href{https://github.com/AdriSegurao}{AdriSegurao} \\
+\bottomrule
+\end{tabular*}\par
+\vspace{0.8cm}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}ll@{}}
+\toprule
+\textbf{Resource} & \textbf{Link} \\
+\midrule
+Code repository (GitHub)       & \url{https://github.com/mlops-2627q1-mds-upc/MLOps-Vera} \\
+Data and experiments (DagsHub) & \url{https://dagshub.com/AdriSegurao/MLOps-Vera} \\
+Container images (GHCR)        & \url{https://github.com/orgs/mlops-2627q1-mds-upc/packages} \\
+Task board (Jira)              & \url{https://estudiantat-team-nuqcb37u.atlassian.net/browse/KAN} \\
+\bottomrule
+\end{tabular*}\par}
+\vspace{1cm}
+\end{titlepage}
+
+% ============================== INDEX ==============================
+\pagenumbering{roman}  % the contents are not numbered
+\pagestyle{empty}
+\tableofcontents
+\newpage
+\pagestyle{plain}
+\pagenumbering{arabic}  % the report itself starts at page 1
+
+% =========================== 1. INTRODUCTION =======================
+\section{Introduction}
+
+\subsection{Goal of the project}
+Build, deploy and operate an ML component that tells whether an image is a real photograph or AI-generated, as a monitored production service. The model comes from Milestones~1--3: the frozen CLIP ViT-B/32 image encoder and a logistic-regression head, trained on a caption-grouped subsample of Defactify (MS COCO photographs and images of five generators from the same captions), with a threshold of 0.57 tuned on validation. This report covers serving it as an API (Milestone~4), packaging and delivering it automatically (Milestone~5), and monitoring it once deployed (Milestone~6).
+
+\paragraph{Success criteria.} The component is served through a documented, tested REST API; packaged as a container that runs the same everywhere; built, tested and published on every change; and monitored so that the team learns about a failure, a slowdown or a change in the incoming images before the users do. Table~\ref{tab:success} shows how the measurable requirements of Milestone~1 are met.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y Y@{}}
+\toprule
+\textbf{Requirement} & \textbf{How it is met} & \textbf{Evidence} \\
+\midrule
+FR-3, FR-4 REST API, input checks & \texttt{POST /predict}; type, size and pixel checks before decoding & 31 offline + 3 end-to-end API tests (Sec.~\ref{sec:api}) \\
+FR-6 health and metrics & \texttt{/health}, \texttt{/ready}, \texttt{/metrics} & Docker healthcheck, Prometheus targets \\
+NFR-2 throughput & stateless service, one image decoded at a time & 10 clients: 46 req/s, p95 227\,ms (laptop) \\
+NFR-5 monitoring & Prometheus every 15\,s, kept 15 days; drift tested on windows of 200 inputs & Sec.~\ref{sec:resources}, \ref{sec:model-perf} \\
+NFR-6 availability & container restarted by Docker; \texttt{ApiDown} alert after 2\,min & Sec.~\ref{sec:container}, Table~\ref{tab:alerts} \\
+NFR-7 privacy & image in the request body, read-only container, only features sent to the drift service & Sec.~\ref{sec:api}, \ref{sec:container} \\
+NFR-8 latency $\leq$ 300\,ms (p95), ready $\leq$ 60\,s & model loaded once, in the background & laptop: p95 194\,ms with the whole stack, ready in 12\,s; VM: \fillin{p95 and start-up time measured on the VM} \\
+NFR-9 503 while not ready & background loading, \texttt{/ready}, \texttt{ModelNotReady} alert & API tests, Grafana \\
+NFR-10 model version & Git commit in every answer and in the image tag & API tests, \texttt{vera\_model\_info} \\
+NFR-11 rollback & one image per commit in GHCR & \texttt{TAG=<commit> docker compose up} \\
+\bottomrule
+\end{tabularx}
+\caption{Success criteria of Milestones 4--6 and where they are met.}
+\label{tab:success}
+\end{table}
+
+\subsection{Teammates' evaluation}
+The team reached a complete consensus on the following statement:
+\begin{quote}
+``All team members agree that they had an equal contribution to this delivery and project: completing a fair share of the team's work with acceptable/high quality, keeping commitments, and completing assignments on time, helping teammates who are having difficulty when it is easy or important''.
+\end{quote}
+
+% =========================== 2. METHODOLOGY ========================
+\section{Methodology}
+
+% ----- 2.1 Milestone 4 -----
+\subsection{Milestone 4: Model deployment -- API}
+In Milestone~4 we designed the system and served the model as a REST API.
+
+\subsubsection{ML system design}
+\label{sec:architecture}
+The logical architecture is a UML component diagram (Figure~\ref{fig:logical-view}) and a sequence diagram of one prediction (Figure~\ref{fig:predict-sequence}); the physical architecture, a deployment diagram (Figure~\ref{fig:physical-view}). Each component is tagged with the requirements it meets. The draw.io sources are in \texttt{docs/\allowbreak architecture/}. Milestones~5 and~6 later put the service in a container and add the monitoring (Figure~\ref{fig:stack}).
+
+\paragraph{Logical view: components.} The \textbf{REST API} (FastAPI) is the only entry point (Section~\ref{sec:api}); the diagrams also show \texttt{GET /model}, planned to describe the deployed model \fillin{KAN-52: say whether it was implemented}. \textbf{Input validation} accepts only JPEG, PNG or WEBP files up to 10\,MB, checked before decoding. \textbf{Inference} chains the training pipeline's own preprocessing (\texttt{preprocess\_image}), the frozen CLIP encoder (a 512-dimensional embedding) and the classifier head with its threshold of 0.57. Reusing the training code guarantees the same preprocessing at training and serving time (FR-5). The service never trains: it loads the classifier that the pipeline pushed to DagsHub.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.70\textwidth]{images/architecture/logical-view.pdf}
+\caption{Logical architecture (UML component diagram): the parts of the prediction service, and the requirements each part meets.}
+\label{fig:logical-view}
+\end{figure}
+
+\paragraph{Logical view: one prediction.} Figure~\ref{fig:predict-sequence} follows one \texttt{POST /predict} with its early exits: 503 while the model is not loaded (NFR-9); 415 or 413 for a wrong type or size, checked \emph{before} decoding, and 400 for a file that cannot be decoded (FR-4, NFR-7). The image stays in memory (NFR-7), and the answer adds the threshold and the model version to the label and the score (FR-1, FR-2, NFR-10).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{images/architecture/predict-sequence.pdf}
+\caption{Logical architecture, behaviour (UML sequence diagram): one \texttt{POST /predict} request, including its error paths.}
+\label{fig:predict-sequence}
+\end{figure}
+
+\paragraph{Physical view.} The service runs on one Virtech VM (Section~\ref{sec:cloud}), created from the template without VPN so that the FIB's NAT gateway forwards ten public ports, from $40000 + 10n$, to its ports 8080--8089 ($n$ is the last byte of its private IP). The design used a systemd service that restarts uvicorn after a crash (NFR-6); in Milestone~5 it became a Docker container with the same restart policy. Clients use plain HTTP: HTTPS would need a domain of our own, and the gateway is shared by all VMs. Images are never stored (NFR-7) but travel unencrypted, which is acceptable for a course demo with public images. The team operates the VM over SSH (port $22000 + n$), only from the UPC network or its VPN. Once running, the service needs no external service to answer.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.70\textwidth]{images/architecture/physical-view.pdf}
+\caption{Physical architecture of Milestone~4 (UML deployment diagram): where the service runs on the Virtech VM; $n$ is the last byte of the VM's private IP address (172.16.4.$n$).}
+\label{fig:physical-view}
+\end{figure}
+
+\paragraph{Design patterns.}
+
+\begin{itemize}[nosep,leftmargin=1.4em,beginpenalty=10000]  % keeps the heading with the list
+  \item \textbf{Layers.} The web side (API, validation) and inference are independent: either can change without the other, and tests call inference without the API.
+  \item \textbf{Stateless Serving Function.} The model is loaded once and nothing is kept between requests, so a crash only loses the requests in progress and replicas can be added.
+  \item \textbf{Transform.} The steps from an upload to the model's input exist once, in the package shared by training and serving (FR-5).
+  \item \textbf{Health Endpoint Monitoring.} \texttt{/health}, \texttt{/ready} and \texttt{/metrics} let Docker and Prometheus check the service (NFR-6, NFR-9).
+  \item \textbf{Training separated from serving.} Their only link is the versioned model in DVC, so any release can be deployed again (NFR-11).
+  \item \textbf{Sidecar monitoring.} Drift detection runs next to the API, not inside it (Section~\ref{sec:model-perf}).
+\end{itemize}
+
+\subsubsection{Selection of the cloud provider}
+\label{sec:cloud}
+The service only runs inference, on CPU: the frozen CLIP encoder ($\sim$350\,MB) and a logistic-regression head need about 2\,GB of RAM with PyTorch and the API, plus room for the monitoring. The host must be free for the whole course.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Provider} & \textbf{Compute} & \textbf{RAM} & \textbf{Disk} & \textbf{Free for} \\
+\midrule
+\textbf{Virtech (FIB)} & unlimited & 4\,GB & 20\,GB & 1 semester \\
+Azure Virtual Machines & 750\,h/month & 1--4\,GB & 128\,GB & 12 months \\
+AWS EC2 & 750\,h/month & 1\,GB & 30\,GB & 12 months \\
+Google Compute Engine & 750\,h/month & 0.6\,GB & 30\,GB & 12 months + 300\,USD \\
+Okteto & unlimited & 3\,GB & 5\,GB & unlimited \\
+\bottomrule
+\end{tabular}
+\caption{Free tiers of the providers considered.}
+\label{tab:cloud}
+\end{table}
+
+We select \textbf{Virtech}, the FIB's OpenNebula cloud, which gives each team one VM. It has the most memory among the free options (AWS and Google instances are too small for the model, Okteto's disk too small for the images), no usage limits during the semester, and needs no credit card. The VM lasts one semester and has no backups, but code, models and images live in GitHub, DagsHub and GHCR, so it can be rebuilt by deploying again. Its 4\,GB set the memory budget of the whole deployment (Section~\ref{sec:container}).
+
+\subsubsection{APIs for ML}
+\label{sec:api}
+The API (\texttt{mlops\_vera/\allowbreak api/}) is written with \textbf{FastAPI}: \texttt{app.py} (endpoints, model loading), \texttt{validation.py} (upload checks) and \texttt{schemas.py} (JSON answers).
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y l@{}}
+\toprule
+\textbf{Endpoint} & \textbf{Answer} & \textbf{Errors} \\
+\midrule
+\texttt{POST /predict} & \texttt{label} (\texttt{real} or \texttt{ai\_generated}), \texttt{score} = P(AI), \texttt{threshold}, \texttt{model\_version} & 400, 413, 415, 503 \\
+\texttt{GET /health} & the service is running (liveness) & --- \\
+\texttt{GET /ready} & the model is loaded and can predict (readiness) & 503 \\
+\texttt{GET /metrics} & metrics in the Prometheus format (Milestone~6) & --- \\
+\texttt{GET /docs} & interactive documentation (OpenAPI) & --- \\
+\bottomrule
+\end{tabularx}
+\caption{Endpoints of the API.}
+\label{tab:endpoints}
+\end{table}
+
+\paragraph{Robust by design.} Each rule answers a way the service could fail in production:
+\begin{itemize}[nosep,leftmargin=1.4em]
+  \item \textbf{The image is the request body}, not a form field (\texttt{curl -{}-data-binary @photo.jpg}): FastAPI writes form files over 1\,MB to disk, which NFR-7 forbids. Reading the body ourselves keeps it in memory and stops at 10\,MB; a form upload gets a 415 that explains how to send the file.
+  \item \textbf{The type is read from the file's first bytes}, not from what the client declares.
+  \item \textbf{Images over 50 megapixels are refused before decoding}: a PNG under 1\,MB can decode into an image that fills the VM's memory.
+  \item \textbf{One image is classified at a time}: ten 48-megapixel photos at once peaked at 2.3\,GB; with this rule, at 1.3\,GB, under the container's 2\,GB. Health checks are still answered.
+  \item \textbf{The model loads in the background}: the API answers at once, with a clear 503 until the model is ready or if it fails to load (NFR-9). A first prediction at start-up warms it up.
+  \item \textbf{Every error has a status and a message}: a damaged image is a 400, never a 500.
+\end{itemize}
+
+\paragraph{Intuitive and easy to adopt.} \texttt{/docs} is generated from the code, so it cannot go out of date: each endpoint with an example answer, each error with its meaning, the accepted formats, and an upload button. It links to the model card, so users learn how reliable the model is. Every answer carries the threshold and the model version (NFR-10), so a client knows why an image got its label and from which model. The README shows the \texttt{curl} call.
+
+\paragraph{Testing.} \textbf{31 offline tests} (\texttt{tests/\allowbreak test\_api.py}) use a fake model and run in a second: every format and field of the answer, the 503s, every invalid upload and its status, the size limits, no upload written to disk, one image at a time without blocking \texttt{/health}, and that \texttt{/docs} documents every endpoint and error. \textbf{Three end-to-end tests} start the real server and model and check that they give the training pipeline's scores (FR-5). The API code has 100\% coverage.
+
+\paragraph{Performance.} On a laptop (MacBook Air M4): ready in 9\,s (NFR-8: 60\,s); p95 of 25\,ms with one client (NFR-8: 300\,ms); 46 requests/s, p95 227\,ms and no failure with ten concurrent clients for a minute (NFR-2: 5 requests/s, p95 2\,s). \fillin{The same measurements on the Virtech VM.}
+
+% ----- 2.2 Milestone 5 -----
+\subsection{Milestone 5: Model deployment -- Model packaging}
+In Milestone~5 the API becomes a deliverable component: a Docker image built, tested and published automatically.
+
+\subsubsection{Container and Orchestration}
+\label{sec:container}
+\paragraph{The image.} The \texttt{Dockerfile} has three stages:
+\begin{enumerate}[nosep,leftmargin=1.6em]
+  \item \textbf{venv}: \texttt{uv sync -{}-locked -{}-no-default-groups} installs exactly the versions of \texttt{uv.lock}, without the pipeline and development tools (DVC, Great Expectations, Ruff, Pytest), which are separate dependency groups.
+  \item \textbf{weights}: downloads the CLIP weights.
+  \item \textbf{service}: adds the package and \texttt{classifier.joblib} and loads the model once, offline, so a missing file fails the build, not the container.
+\end{enumerate}
+The model is \emph{inside} the image: the container needs neither DagsHub nor the Hugging Face Hub (\texttt{HF\_HUB\_OFFLINE=1}), runs the same on a laptop, in CI and on the VM, and one tag identifies code, dependencies and model. The commit is passed as \texttt{MODEL\_VERSION}, the \texttt{model\_version} of every answer (NFR-10). The service runs without privileges, and its health check calls \texttt{/ready}, so Docker only marks it healthy once it can predict (NFR-9). \texttt{.dockerignore} is an allowlist: data, \texttt{.env} and notebooks never reach a build.
+
+\paragraph{Orchestration.} \textbf{Docker Compose} (\texttt{docker-\allowbreak compose.yml}) runs the API with the monitoring of Milestone~6 (Figure~\ref{fig:stack}). A YAML anchor gives every service the same hardening: restart after a crash (NFR-6), no Linux capabilities, no privilege escalation, at most 30\,MB of logs, and a memory limit (2\,GB for the API). The API's file system is read-only, with \texttt{/tmp} in memory, so an upload cannot reach the disk (NFR-7). Images are referenced by tag, so deploying a release or rolling back is the same command (NFR-11):
+\begin{center}
+\texttt{TAG=<commit> docker compose up -{}-detach -{}-wait}
+\end{center}
+\texttt{-{}-wait} returns once every service is healthy; \texttt{make docker-up} and \texttt{make docker-down} wrap it.
+
+\paragraph{Results.} On a Windows laptop, the API is ready 12\,s after \texttt{docker compose up} (NFR-8: 60\,s), uses 930\,MB of its 2\,GB, and gives the same score as the package's command-line predictor (0.97857; FR-5). The images weigh 0.96\,GB compressed for the API (2.6\,GB uncompressed, of which PyTorch 790\,MB and CLIP 580\,MB) and 0.37\,GB for the drift service. \fillin{Deployment on the Virtech VM: date, start-up time and memory there.}
+
+\begin{figure}[tbp]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, text width=3.1cm, minimum height=1.25cm, fill=white},
+  ext/.style={box, dashed, fill=gray!8},
+  call/.style={-{Latex[length=2mm]}, line width=0.9pt},
+  scrape/.style={-{Latex[length=2mm]}, densely dashed},
+  lbl/.style={font=\scriptsize, align=center, fill=white, inner sep=1pt}]
+  \node[box] (api) at (0,0) {\textbf{API} (FastAPI)\\CLIP + classifier\\port 8080, public};
+  \node[box] (drift) at (5.7,0) {\textbf{Drift service}\\Alibi Detect\\not published};
+  \node[box] (graf) at (11.4,0) {\textbf{Grafana}\\dashboard\\port 8081, public};
+  \node[box] (prom) at (5.7,-2.8) {\textbf{Prometheus}\\every 15\,s, 15 days\\13 alert rules};
+  \node[box] (node) at (11.4,-2.8) {\textbf{node-exporter}\\CPU, memory and\\disk of the VM};
+  \node[ext] (client) at (0,2.6) {\textbf{Client}\\curl, a script or \texttt{/docs}};
+  \node[ext] (op) at (11.4,2.6) {\textbf{Team member}\\browser};
+  \begin{scope}[on background layer]
+    \node[draw, rounded corners=4pt, fill=blue!4, inner sep=8pt, fit=(api) (drift) (graf) (prom) (node),
+          label={[font=\footnotesize\bfseries, anchor=south west, align=left]south west:Virtech VM\\Docker Compose}] {};
+  \end{scope}
+  \draw[call] (client.south) -- node[lbl, right=2pt] {POST /predict} (api.north);
+  \draw[call] (op.south) -- node[lbl, right=2pt] {dashboard} (graf.north);
+  \draw[call] (api) -- node[lbl, above=3pt] {features + score,\\after the answer} (drift);
+  \draw[call] (graf) -- node[lbl] {queries} (prom);
+  \draw[scrape] (prom) -- node[lbl] {/metrics} (api);
+  \draw[scrape] (prom) -- node[lbl, left=1pt] {/metrics} (drift);
+  \draw[scrape] (prom) -- node[lbl, above=2pt] {/metrics} (node);
+\end{tikzpicture}
+\caption{The deployed services (\texttt{docker-\allowbreak compose.yml}). Solid arrows are requests; dashed arrows are Prometheus collecting the metrics. On the VM, ports 8080 and 8081 are public through the FIB's gateway; Prometheus only listens on the VM itself, and the drift service is only reachable by the API.}
+\label{fig:stack}
+\end{figure}
+
+\subsubsection{CI/CD}
+\label{sec:ci}
+\textbf{GitHub Actions} (\texttt{.github/\allowbreak workflows/\allowbreak ci.yml}) runs five parallel jobs on every pull request and push to \texttt{main}, plus a sixth that publishes the images (Table~\ref{tab:ci-jobs}). Each job installs the locked environment (\texttt{uv sync -{}-locked}) and runs the same \texttt{make} targets as we do locally, so any failure can be reproduced on a laptop.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y l@{}}
+\toprule
+\textbf{Job} & \textbf{What it checks} & \textbf{Time} \\
+\midrule
+Lint & Ruff (formatting and rules) and Pylint, which fails on any error or below 9.5/10 (NFR-3); \texttt{dvc~dag}, which validates the pipeline; and \texttt{make lockcheck}, which checks that \texttt{dvc.lock} matches the code and the parameters & 1\,min \\
+Tests & The unit tests, which must cover $\geq$ 80\% of the package's lines (NFR-3); then Pynblint & 1.5\,min \\
+Model tests & Pulls the model and the data from DagsHub with DVC and runs the behavioural tests of the model and the end-to-end tests of the API; fails if any of them is skipped & 2\,min \\
+Drift service tests & The tests of the drift service, in its own environment, with $\geq$ 80\% coverage & 0.5\,min \\
+Docker images & Validates the Prometheus configuration and alert rules with \texttt{promtool}; builds both images; starts the whole stack with \texttt{docker compose up -{}-wait}; classifies an image; checks that the prediction reached the drift service, that Prometheus collects all four targets and that Grafana has the dashboard & \fillin{7--8}\,min \\
+Publish & Only on \texttt{main}, once all the others pass: pushes both images to GHCR, tagged with the short commit and \texttt{latest} & --- \\
+\bottomrule
+\end{tabularx}
+\caption{Jobs of the CI/CD workflow.}
+\label{tab:ci-jobs}
+\end{table}
+
+\paragraph{The container is tested as it is deployed.} The Docker job starts the same \texttt{docker-\allowbreak compose.yml} as the VM and sends it a real prediction, so a broken image, health check or model file, or a monitoring service that cannot reach the API, fails the pull request instead of the deployment. Each image has its own build cache, so a code change does not reinstall PyTorch.
+
+\paragraph{Model and pipeline.} The model job pulls the artefacts from DagsHub with a token stored as a GitHub secret. Locally these tests skip themselves without data; in CI a skip would hide missing data behind a green check, so it fails the job. \texttt{make lockcheck} fails if a stage's code, parameters or command changed without \texttt{dvc repro}, or if the stages after it were not re-run, so the model, the drift reference and the metrics on DagsHub always come from the code in Git. CI does not retrain: training is a versioned DVC stage, checked by \texttt{lockcheck}.
+
+\paragraph{Delivery.} Every commit on \texttt{main} publishes images tagged with that commit, the same one the API reports as \texttt{model\_version}: what runs on the VM traces back to its code, data and CI run, and any release can be deployed again (NFR-11). The deployment is a manual \texttt{docker compose pull} and \texttt{up}: the VM's SSH port is only open to the UPC network, so GitHub's runners cannot reach it, and opening it would weaken the VM's security.
+
+\paragraph{Speed, security and collaboration.} With the DVC, CLIP and Docker layers cached, a run only downloads what changed, and a new push cancels the previous run. The workflow is read-only except the publish job (packages), the DagsHub token is masked, and forks, which get no secrets, skip the jobs that need it. Results appear on each pull request next to its review; \texttt{CONTRIBUTING.md} and the pull request template require all checks to pass, and \texttt{main} is protected, so every change arrives reviewed and checked.
+
+% ----- 2.3 Milestone 6 -----
+\subsection{Milestone 6: Monitoring}
+In Milestone~6 we monitor two levels: whether the \emph{service} works (up, fast, without errors, with enough resources) and whether the \emph{model} still sees images like those it was trained on. Both go to Prometheus, so one dashboard and one set of alerts cover them. The configuration is versioned in \texttt{monitoring/} and starts with \texttt{make docker-up}.
+
+\subsubsection{Resource monitoring}
+\label{sec:resources}
+\paragraph{What is measured.} The API exposes \texttt{/metrics} with \texttt{prometheus\_client} (\texttt{mlops\_vera/\allowbreak api/\allowbreak monitoring.py}), and node-exporter those of the VM (Table~\ref{tab:metrics}). \textbf{Prometheus} collects them every 15\,s and keeps 15 days, at most 1\,GB (NFR-5: 15\,s, 7 days).
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y l@{}}
+\toprule
+\textbf{Metric} & \textbf{Meaning} & \textbf{Requirement} \\
+\midrule
+\texttt{vera\_http\_requests\_total} & requests per endpoint, method and status & NFR-6 \\
+\texttt{vera\_http\_request\_duration\_seconds} & duration of the requests, with a bucket at 300\,ms & NFR-8 \\
+\texttt{vera\_inference\_duration\_seconds} & time spent in the model alone & NFR-8 \\
+\texttt{vera\_model\_ready}, \texttt{vera\_model\_info} & the model is loaded; the version served & NFR-9, NFR-10 \\
+\texttt{vera\_predictions\_total}, \texttt{vera\_prediction\_score} & decisions per label; distribution of the scores & model \\
+\texttt{process\_*} & memory and CPU of the API process & resources \\
+\texttt{node\_*} (node-exporter) & CPU, memory and disk of the VM & resources \\
+\bottomrule
+\end{tabularx}
+\caption{Metrics of the API and of the VM.}
+\label{tab:metrics}
+\end{table}
+
+\paragraph{Dashboard.} \textbf{Grafana} is provisioned from versioned files, with no manual set-up. The dashboard \emph{MLOps-Vera} (Figure~\ref{fig:grafana}) goes from the most urgent question to the least: \emph{is the service up, fast and right?} (state, version, request rate, p95 against 300\,ms, errors, firing alerts), then traffic and latency, the model's answers, drift and resources. Panels explain how to read them. Anyone can view it; only the admin (password in \texttt{.env}) can change it.
+
+\begin{figure}[p]
+\begin{widefig}
+\includegraphics[width=\linewidth,height=0.78\textheight,keepaspectratio]{images/monitoring/grafana-dashboard.png}
+\end{widefig}
+\caption{The Grafana dashboard during the test traffic of Section~\ref{sec:model-perf}: unchanged held-out images around 15:37, then blurred images from 15:39 (before, earlier runs with edited images). Both drift tests flag the blurred images; no alert fires yet, since the drift alerts wait 15 minutes. Latency of a laptop running the whole stack.}
+\label{fig:grafana}
+\end{figure}
+
+\paragraph{Alerts.} A dashboard only helps when someone looks at it, so Prometheus evaluates 13 rules (\texttt{monitoring/\allowbreak prometheus/\allowbreak alerts.yml}, Table~\ref{tab:alerts}), validated with \texttt{promtool} in CI. Each waits before firing (\texttt{for}), so one slow request or a restart does not trigger it, and each states its severity, the requirement it protects and what to check first: the runbook is in the alert.
+
+\begin{table}[tbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y l l@{}}
+\toprule
+\textbf{Alert} & \textbf{Fires when} & \textbf{Wait} & \textbf{Req.} \\
+\midrule
+ApiDown & Prometheus cannot reach the API & 2\,min & NFR-6 \\
+ModelNotReady & the API runs but cannot predict & 2\,min & NFR-9 \\
+DriftServiceDown & the drift service is down & 5\,min & NFR-5 \\
+SlowPredictions & the p95 of \texttt{/predict} exceeds 300\,ms & 10\,min & NFR-8 \\
+ServerErrors & more than 5\% of the requests fail with a 5xx error & 5\,min & NFR-6 \\
+ManyRejectedUploads & many uploads are refused (a broken client, or an attack) & 15\,min & FR-4 \\
+ApiMemoryHigh & the API uses more than 1.6\,GB of its 2\,GB & 5\,min & resources \\
+HostMemoryHigh, HostDiskAlmostFull, HostCpuBusy & less than 10\% free memory, less than 15\% free disk, or more than 90\% busy CPU on the VM & 10--15\,min & resources \\
+FeatureDrift, PredictionDrift & the images, or the scores, differ from the reference & 15\,min & NFR-5 \\
+DriftNotChecked & no drift check in the last day & 1\,h & NFR-5 \\
+\bottomrule
+\end{tabularx}
+\caption{Alert rules of Prometheus.}
+\label{tab:alerts}
+\end{table}
+
+\paragraph{Anticipating real-world problems.}
+\begin{itemize}[nosep,leftmargin=1.4em]
+  \item \textbf{Bounded metrics}: requests are labelled by route template and unknown URLs as \texttt{other}, so a scanner cannot create a time series per path.
+  \item \textbf{A memory budget}: every container has a memory limit and Prometheus a size limit; \texttt{ApiMemoryHigh} fires before the API reaches its limit.
+  \item \textbf{Latency split in two}: request time and model time are measured separately, to tell a slow model from slow uploads or queueing.
+  \item \textbf{Monitoring cannot break the service}: the API reports to the drift service after answering, with a 2\,s timeout, and only counts failures; with the drift service down, predictions go on and \texttt{DriftServiceDown} fires.
+  \item \textbf{Exposure}: only the API and the read-only dashboard are public; Prometheus listens on the VM only, and the drift service inside the Docker network.
+\end{itemize}
+
+\paragraph{Results.} With the whole stack on a laptop, the p95 of \texttt{/predict} was 194\,ms (NFR-8: 300\,ms), and the containers used 1.2\,GB, a third of the VM: API 930\,MB, drift service 150\,MB, Prometheus 80\,MB, Grafana 45\,MB, node-exporter 3\,MB. \fillin{The same figures on the VM, and the p95 that Grafana shows there.}
+
+\subsubsection{Model performance}
+\label{sec:model-perf}
+\paragraph{The problem.} Users send images, not labels, so accuracy cannot be measured online. We monitor what we can observe: whether the \textbf{images} still look like the training images (\emph{feature drift}) and whether the \textbf{model answers} as on validation (\emph{prediction drift}). A new generator or a new kind of photograph would show there before anyone complained.
+
+\paragraph{How.} For each prediction, the API sends the image's CLIP features (512 numbers) and its score, never the image (NFR-7), to a \textbf{drift service} (\texttt{monitoring/\allowbreak drift/}). It keeps the last 200 in memory and, every 50 new ones, compares them with a reference using \textbf{Alibi Detect}:
+\begin{itemize}[nosep,leftmargin=1.4em]
+  \item \textbf{Feature drift}: \texttt{KSDrift}, a Kolmogorov--Smirnov test on each of the 8 principal components of the features, against the training images, with a Bonferroni correction for the 8 tests (p $<$ 0.05 overall, NFR-5).
+  \item \textbf{Prediction drift}: a KS test on the scores, against the scores of the validation split.
+\end{itemize}
+The results are Prometheus metrics (drift detected, smallest p-value and threshold, KS distance, drifted components, share of AI decisions in the window and in the reference), shown on the same dashboard; they raise \texttt{FeatureDrift} or \texttt{PredictionDrift} after 15 minutes, and \texttt{GET /status} details the last check. The service has its own container because Alibi Detect 0.13 needs numpy $<$ 2, pandas $<$ 3 and Pillow $<$ 11, older than our package's; this also keeps its failures away from the predictions.
+
+\paragraph{A reproducible reference.} A new DVC stage, \texttt{drift\_reference}, builds it from the cached embeddings, the splits and the model, with its settings in \texttt{params.yaml}: the principal components fitted on train, the projected training images and the validation scores, in \texttt{models/\allowbreak drift\_reference.npz}, which is copied into the drift image. It is tracked in MLflow with its emissions, and \texttt{dvc repro} rebuilds it with the model, so the reference always matches the model it monitors.
+
+\paragraph{Calibrating the false alarms.} An alarm that fires on normal traffic is soon ignored, so the stage runs the check on 500 random windows of held-out images, which should not be flagged. The first version flagged \textbf{99\%}: the images of a caption (about ten: the real photos and those of the five generators) show the same scene, and the KS test took these near-copies for independent samples. Keeping one image per caption, as real users do not send near-copies, brought it to \textbf{2.6\%} for the features and \textbf{5.2\%} for the scores, close to the 5\% the test allows (\texttt{reports/\allowbreak metrics/\allowbreak drift\_reference.json}). We kept 8 components (34\% of the variance); 16 or 32 gave 5--9\%.
+
+\paragraph{Does it detect real changes?} \texttt{make traffic} sends held-out images to the API, unchanged or edited as real uploads change: blurred, darker, grey, noisy, or upscaled thumbnails (\texttt{mlops\_vera/\allowbreak monitoring/\allowbreak traffic.py}). Table~\ref{tab:drift-tests} shows the results with the whole stack running.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y Y c@{}}
+\toprule
+\textbf{Images sent} & \textbf{Feature drift} & \textbf{Prediction drift} & \textbf{AI decisions} \\
+\midrule
+300 held-out, unchanged & no: p = 0.23 (threshold 0.006) & no: p = 0.68 & 76\% \\
+200 blurred & \textbf{yes}: p = $4\cdot10^{-7}$, 4 of 8 components & \textbf{yes}: p = $9\cdot10^{-4}$ & 86\% \\
+200 thumbnails, scaled up & \textbf{yes}: p = $1\cdot10^{-7}$ & \textbf{yes}: p = $2\cdot10^{-6}$ & --- \\
+\bottomrule
+\end{tabularx}
+\caption{Drift detection on test traffic. The reference has 78\% AI-generated decisions.}
+\label{tab:drift-tests}
+\end{table}
+
+\paragraph{From the signal to an action.} Feature drift alone means different images but the usual answers; prediction drift means users get different answers, and the share of AI decisions shows the direction: blurred photos are more often called AI-generated (76\% to 86\%), so real users would be wrongly told their photos are fake. Each drift alert says what to check: a change in the traffic, which components drifted (\texttt{/status}), and whether the share moved. Since images are not stored (NFR-7), a lasting drift means collecting and labelling similar images to retrain (Section~\ref{sec:retraining}).
+
+\paragraph{Limitations.} The KS tests look at each component separately and can miss a change in their combination, and without labels drift only says that the model \emph{may} be wrong. A feedback endpoint for wrong answers would give a partial measure of accuracy.
+
+\subsubsection{Cycle: Feedback loops and retraining}
+\label{sec:retraining}
+Figure~\ref{fig:cycle} shows how the parts connect, from the data to the service and back.
+
+\begin{figure}[tbp]
+\centering
+\begin{tikzpicture}[
+  stage/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, text width=2.9cm, minimum height=1.45cm, fill=white},
+  flow/.style={-{Latex[length=2mm]}, thick}]
+  \node[stage, fill=green!6] (data) at (0,0) {\textbf{1. Data}\\raw images, splits\\DVC on DagsHub};
+  \node[stage, fill=green!6] (repro) at (4.1,0) {\textbf{2. \texttt{dvc repro}}\\validate, embed,\\train, evaluate,\\drift reference};
+  \node[stage, fill=green!6] (track) at (8.2,0) {\textbf{3. Tracking}\\MLflow runs, metrics,\\CodeCarbon, \texttt{dvc push}};
+  \node[stage, fill=orange!8] (ci) at (12.3,0) {\textbf{4. CI}\\tests, model targets,\\lockcheck, stack test};
+  \node[stage, fill=orange!8] (ghcr) at (12.3,-2.95) {\textbf{5. Delivery}\\images in GHCR,\\tagged by commit};
+  \node[stage, fill=blue!6] (vm) at (8.2,-2.95) {\textbf{6. Serving}\\\texttt{docker compose}\\on the VM};
+  \node[stage, fill=blue!6] (mon) at (4.1,-2.95) {\textbf{7. Monitoring}\\Prometheus, Grafana,\\Alibi Detect, alerts};
+  \node[stage, fill=red!6] (fb) at (0,-2.95) {\textbf{8. Feedback}\\investigate; collect\\and label new images};
+  \draw[flow] (data) -- (repro);
+  \draw[flow] (repro) -- (track);
+  \draw[flow] (track) -- (ci);
+  \draw[flow] (ci) -- node[right, font=\scriptsize, align=left] {merge\\to main} (ghcr);
+  \draw[flow] (ghcr) -- (vm);
+  \draw[flow] (vm) -- (mon);
+  \draw[flow] (mon) -- node[above, font=\scriptsize] {alert} (fb);
+  \draw[flow] (fb) -- node[left, font=\scriptsize, align=right] {new\\data} (data);
+\end{tikzpicture}
+\caption{The cycle of the system: building the model (green), delivering it (orange), operating it (blue) and feeding back (red).}
+\label{fig:cycle}
+\end{figure}
+
+\paragraph{The stages.} \textbf{(1)} Raw data and splits are versioned with DVC on DagsHub. \textbf{(2)} \texttt{dvc repro} re-runs only the stages whose inputs changed: \texttt{download}, \texttt{preprocess}, \texttt{split}, \texttt{image\_metadata}, \texttt{validate\_data} (stops on bad data), \texttt{embed}, \texttt{train}, \texttt{logo}, \texttt{logo\_summary}, \texttt{learning\_curve} and \texttt{drift\_reference}. \textbf{(3)} Each stage logs to MLflow with its emissions, and \texttt{dvc push} uploads its outputs. \textbf{(4)} CI checks that the model and the reference come from the code (\texttt{lockcheck}) and that the model still meets its targets on the test split (NFR-12). \textbf{(5)} The merge to \texttt{main} publishes images that contain both. \textbf{(6)} The VM runs a tagged release, \textbf{(7)} which the monitoring watches; \textbf{(8)} an alert starts an investigation and, if the images changed for good, new data closes the loop.
+
+\paragraph{Retraining.} With new labelled images (for example of a new generator), retraining is one command: \texttt{dvc repro} rebuilds the embeddings, the model, its evaluation and the drift reference, and CI does the rest. The manual step is the one that needs people: uploads are not stored (NFR-7) and users send no labels, so new data must be collected and labelled. With the same data, retraining gives the same model (NFR-12), so we do not retrain on a schedule. Alertmanager sending the drift alerts to the team's Discord would shorten the loop. \fillin{Say whether Alertmanager was added.}
+
+% ===================== 3. SELF-EVALUATION ==========================
+\section{Self-evaluation of the project (retrospective)}
+
+\paragraph{Challenges and barriers.}
+\begin{itemize}[nosep,leftmargin=1.4em]
+  \item \textbf{Drift on near-duplicate data.} The first detector flagged almost every normal window. The cause was the property we had already controlled in the splits in Milestone~1: the images of a caption show the same scene. A test is only as good as the independence of its samples.
+  \item \textbf{Dependency conflicts.} Rather than downgrade the project for Alibi Detect, we gave it its own service, which proved a better design.
+  \item \textbf{A small VM.} 4\,GB for the model, the API and four monitoring services forced us to measure each part, set limits and guard against large uploads.
+  \item \textbf{Large artefacts, slow laptops.} PyTorch and CLIP make a large image, and DVC hashed slowly in a OneDrive folder; caches in CI and running single DVC stages kept the loop short.
+  \item \textbf{Reviewing large changes.} The API, the image and the monitoring were stacked pull requests, each reviewable on its own.
+\end{itemize}
+
+\paragraph{Opportunities and lessons learned.} Running the service as deployed (the same \texttt{docker-\allowbreak compose.yml}, locally and in CI, with real predictions) found problems no unit test could, such as node-exporter not starting on Docker Desktop or the disk panel counting the Windows drives. With every metric, drift included, in Prometheus, one dashboard and one alert system cover everything. The measurable requirements of Milestone~1 paid off: the alert thresholds, latency buckets and memory limits were already decided. \textbf{What we would do differently:} deploy a first image to the VM earlier, to measure there from the start, and build the monitoring together with the API.
+
+\paragraph{Concepts from other courses.} \emph{Statistics}: the Kolmogorov--Smirnov test, the Bonferroni correction and independent samples. \emph{Machine Learning}: PCA, and data drift versus a drop in accuracy. \emph{Big Data Management} (BDM): versioned pipelines, separate from the services that use their outputs. \fillin{Other courses the team wants to mention (e.g., networks and systems for the deployment).}
+
+% ============================ ANNEXES ===============================
+\clearpage
+\pagenumbering{gobble}  % the annex is not numbered, nor are its entries in the contents
+\appendix
+\section{Engineering Decision Notebook}
+\label{app:edn}
+
+This annex documents a selection of relevant engineering decisions of Milestones~4--6, with particular attention to the role of AI in each of them, following the course's EDN instructions (v2026.0.2). An entry is created when a decision could reasonably have been made differently and has meaningful consequences for the project, or when AI contributed significantly to it. Each entry records: milestone, activity or topic, decision participants, decision, rationale, AI involvement, response to AI, assessment of the AI contribution, and evidence.
+
+\subsection{Milestone 4: Model deployment -- API}
+
+\subsubsection{The image as the request body, not a form field}
+\noindent\textbf{Activity / topic:} APIs for ML. \textbf{Participants:} Adri\'an Segura.
+
+\noindent\textbf{Decision:} \texttt{POST /predict} takes the image file itself as the request body (\texttt{curl -{}-data-binary}), and a form upload gets a 415 error that explains how to send it.
+
+\noindent\textbf{Rationale:} FastAPI parses a multipart form before our code runs and writes files over 1\,MB to disk, which NFR-7 forbids; reading the body ourselves keeps the image in memory and stops reading at 10\,MB. The cost is a slightly less usual API, which the documentation and the error message explain.
+
+\noindent\textbf{AI involvement:} Information seeking; recommendation. \textbf{Response to AI:} Accepted.
+
+\noindent\textbf{Assessment of the AI contribution:} The AI found that FastAPI's form parsing spools large files to disk and proposed the raw body. We checked it with a test that fails if an upload is written to disk.
+
+\noindent\textbf{Evidence:} pull request \#28 (KAN-47), \texttt{mlops\_vera/\allowbreak api/\allowbreak validation.py}, \texttt{tests/\allowbreak test\_api.py}.
+
+\subsubsection{Refuse large images and classify one image at a time}
+\noindent\textbf{Activity / topic:} APIs for ML (robustness). \textbf{Participants:} Adri\'an Segura.
+
+\noindent\textbf{Decision:} Refuse images over 50 megapixels before decoding them, besides files over 10\,MB, and classify one image at a time.
+
+\noindent\textbf{Rationale:} A compressed file under 10\,MB can decode into an image that fills the memory of the VM. With ten 48-megapixel photos at once, the service peaked at 2.3\,GB; with one at a time, at 1.3\,GB, under the 2\,GB of its container.
+
+\noindent\textbf{AI involvement:} Alternative assessment; solution generation. \textbf{Response to AI:} Accepted.
+
+\noindent\textbf{Assessment of the AI contribution:} The AI raised the risk of decompression bombs and measured the memory with and without the rule; we chose the limits.
+
+\noindent\textbf{Evidence:} pull request \#28, \texttt{tests/\allowbreak test\_api.py}.
+
+\subsubsection{Load the model in the background}
+\noindent\textbf{Activity / topic:} APIs for ML (availability). \textbf{Participants:} Adri\'an Segura.
+
+\noindent\textbf{Decision:} Start the API at once and load the model in a background thread, answering 503 until it is ready or if it fails to load.
+
+\noindent\textbf{Rationale:} Loading the model at import time would make the service silent for several seconds and crash it if the model is missing; with a background load, \texttt{/health} answers immediately, \texttt{/ready} tells when it can predict (NFR-9), and a missing model is logged and visible in monitoring instead of a restart loop.
+
+\noindent\textbf{AI involvement:} Solution generation. \textbf{Response to AI:} Accepted.
+
+\noindent\textbf{Assessment of the AI contribution:} We asked for the readiness behaviour of NFR-9; the AI implemented it and the tests that check the 503 while loading and after a failure.
+
+\noindent\textbf{Evidence:} pull request \#28, \texttt{mlops\_vera/\allowbreak api/\allowbreak app.py}.
+
+\subsection{Milestone 5: Model packaging}
+
+\subsubsection{The model inside the image}
+\noindent\textbf{Activity / topic:} Containers. \textbf{Participants:} Adri\'an Segura.
+
+\noindent\textbf{Decision:} Copy the classifier and the CLIP weights into the Docker image at build time and run it offline, instead of downloading them when the container starts.
+
+\noindent\textbf{Rationale:} A container that downloads its model at start-up depends on DagsHub and the Hugging Face Hub being reachable, needs their credentials on the VM, and could serve a different model with the same image. With the model inside, an image tag identifies the code and the model together, and the build fails if the model cannot be loaded. The cost is a larger image (0.96\,GB compressed).
+
+\noindent\textbf{AI involvement:} Alternative assessment; recommendation. \textbf{Response to AI:} Accepted.
+
+\noindent\textbf{Assessment of the AI contribution:} The AI compared both options and recommended this one; we agreed because it makes rollback (NFR-11) a matter of choosing a tag.
+
+\noindent\textbf{Evidence:} pull request \#29 (KAN-65), \texttt{Dockerfile}.
+
+\subsubsection{Keep the pipeline tools out of the image}
+\noindent\textbf{Activity / topic:} Containers (dependencies). \textbf{Participants:} Adri\'an Segura.
+
+\noindent\textbf{Decision:} Move DVC, Great Expectations and the development tools to uv dependency groups, installed by default on our machines but not in the image.
+
+\noindent\textbf{Rationale:} The service does not need them, and they add size and possible vulnerabilities to the image. As default groups, \texttt{uv sync} still installs everything for the team, and \texttt{uv.lock} kept the same versions.
+
+\noindent\textbf{AI involvement:} Solution generation. \textbf{Response to AI:} Accepted.
+
+\noindent\textbf{Assessment of the AI contribution:} The AI proposed the groups and checked that the lock file did not change any version.
+
+\noindent\textbf{Evidence:} pull request \#29, \texttt{pyproject.toml}.
+
+\subsubsection{Test the whole stack in CI}
+\noindent\textbf{Activity / topic:} CI/CD. \textbf{Participants:} Adri\'an Segura.
+
+\noindent\textbf{Decision:} Besides building the images, start the same \texttt{docker-\allowbreak compose.yml} as on the VM in CI, send it a prediction and check the monitoring; publish the images only from \texttt{main} and deploy them by hand.
+
+\noindent\textbf{Rationale:} Building an image does not show that it serves; starting the deployed stack catches configuration errors before the deployment. The VM's SSH port is only reachable from the UPC network, so automatic deployment from GitHub would require opening it.
+
+\noindent\textbf{AI involvement:} Solution generation. \textbf{Response to AI:} Accepted with modifications.
+
+\noindent\textbf{Assessment of the AI contribution:} The AI wrote the job; we kept the deployment manual for the reason above.
+
+\noindent\textbf{Evidence:} pull requests \#29 and \#30, \texttt{.github/\allowbreak workflows/\allowbreak ci.yml}.
+
+\subsection{Milestone 6: Monitoring}
+
+\subsubsection{Drift detection as a separate service}
+\noindent\textbf{Activity / topic:} Model performance monitoring. \textbf{Participants:} Adri\'an Segura.
+
+\noindent\textbf{Decision:} Run Alibi Detect in its own container, with its own locked environment, which receives the features and the score of each prediction from the API after the client has its answer.
+
+\noindent\textbf{Rationale:} Alibi Detect 0.13 needs numpy $<$ 2, pandas $<$ 3 and Pillow $<$ 11, older than the versions of our package. Downgrading the whole project, or replacing Alibi Detect with our own KS tests, were the alternatives. A separate service also isolates failures: a slow or broken drift service cannot delay or fail a prediction.
+
+\noindent\textbf{AI involvement:} Information seeking; alternative generation; solution generation. \textbf{Response to AI:} Accepted.
+
+\noindent\textbf{Assessment of the AI contribution:} The AI found the conflict when the installation fell back to a very old version of Alibi Detect, proposed the separate service and implemented it. We checked with tests that a missing drift service does not affect the API.
+
+\noindent\textbf{Evidence:} pull request \#30, \texttt{monitoring/\allowbreak drift/}.
+
+\subsubsection{One image per caption in the drift reference}
+\noindent\textbf{Activity / topic:} Model performance monitoring (calibration). \textbf{Participants:} Adri\'an Segura.
+
+\noindent\textbf{Decision:} Build the reference and the false alarm estimate with one image per caption, and test 8 principal components of the features.
+
+\noindent\textbf{Rationale:} With all the images, the detector flagged 99\% of the windows of normal held-out images, since the images of a caption are near-copies and the KS test assumes independent samples. With one per caption the false alarm rate is 2.6\% (features) and 5.2\% (scores); 8 components gave fewer false alarms than 16 or 32.
+
+\noindent\textbf{AI involvement:} Alternative assessment; solution generation. \textbf{Response to AI:} Accepted.
+
+\noindent\textbf{Assessment of the AI contribution:} The AI measured the false alarm rate, ran the experiments that found the cause and compared the numbers of components. The result was then confirmed on the deployed stack: unchanged images were not flagged, blurred and scaled-up ones were.
+
+\noindent\textbf{Evidence:} pull request \#30, \texttt{reports/\allowbreak metrics/\allowbreak drift\_reference.json}, \texttt{params.yaml} (\texttt{drift}).
+
+\subsubsection{Alerts with a wait and a runbook}
+\noindent\textbf{Activity / topic:} Resource monitoring. \textbf{Participants:} Adri\'an Segura.
+
+\noindent\textbf{Decision:} Tie every alert rule to a requirement, make it wait before firing (2 minutes for an outage, 15 for drift), and write in each what to check first.
+
+\noindent\textbf{Rationale:} An alert on every slow request or every single drift check would be ignored; the waits follow the requirements (NFR-6 asks for an alert after 2 minutes down) and the false alarm rate of the drift tests.
+
+\noindent\textbf{AI involvement:} Solution generation. \textbf{Response to AI:} Accepted.
+
+\noindent\textbf{Assessment of the AI contribution:} The AI wrote the rules from our requirements; they are validated with \texttt{promtool} in CI, and we saw the drift alerts become pending during the test traffic.
+
+\noindent\textbf{Evidence:} pull request \#30, \texttt{monitoring/\allowbreak prometheus/\allowbreak alerts.yml}.
+
+\end{document}
