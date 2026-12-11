@@ -6,7 +6,7 @@ all the others (NFR-7):
 1. size, counted while the upload arrives: at most 10 MB, or 413;
 2. type, read from the first bytes of the file: JPEG, PNG or WEBP, or 415. The name and the content
    type of an upload are not used: the client can write anything there;
-3. resolution, read from the header of the file: at most 50 megapixels, or 413. A file of a few KB
+3. resolution, read from the header of the file: at most 52 megapixels, or 413. A file of a few KB
    can hold an image that fills the memory of the server once decoded;
 4. decoding: 400 if the file is damaged or incomplete.
 
@@ -21,8 +21,9 @@ from PIL import Image
 from starlette.requests import ClientDisconnect
 
 MAX_MEGABYTES = 10
-# Enough for the 48-50 MP photos of current phones; one takes about 400 MB while it is processed
-MAX_MEGAPIXELS = 50
+# Photos of 50 MP phone cameras have up to 50.3 million pixels (8192 x 6144). An image of this size
+# takes about 0.6 GB of memory while it is processed, and a transparent WEBP up to 1.5 GB
+MAX_MEGAPIXELS = 52
 FORMATS = ("JPEG", "PNG", "WEBP")
 # How the files of these formats start (in a WEBP file, 4 bytes with its length come after RIFF)
 SIGNATURES = re.compile(rb"\xff\xd8\xff|\x89PNG\r\n\x1a\n|RIFF.{4}WEBP", re.DOTALL)

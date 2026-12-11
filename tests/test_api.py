@@ -217,14 +217,15 @@ def test_files_up_to_10_mb_are_accepted(client):
     assert "larger than 10 MB" in answer.json()["detail"]
 
 
-def test_images_up_to_50_megapixels_are_accepted(client, predictor):
+@pytest.mark.parametrize("size", [(8_192, 6_144), (10_000, 5_200)], ids=["50 MP phone", "limit"])
+def test_images_up_to_52_megapixels_are_accepted(client, predictor, size):
     buf = io.BytesIO()
-    Image.new("1", (10_000, 5_000)).save(buf, format="PNG")
+    Image.new("1", size).save(buf, format="PNG")
     assert client.post("/predict", content=buf.getvalue()).status_code == 200
-    assert predictor.predict.call_args.args[0].size == (10_000, 5_000)
+    assert predictor.predict.call_args.args[0].size == size
 
 
-@pytest.mark.parametrize("size", [(10_000, 5_001), (60_000, 60_000)])
+@pytest.mark.parametrize("size", [(10_000, 5_201), (60_000, 60_000)])
 def test_larger_images_are_refused_before_decoding(client, size):
     # A PNG file that ends where its pixels should start: trying to decode it would give a 400
     header = b"IHDR" + struct.pack(">IIBBBBB", *size, 8, 2, 0, 0, 0)
@@ -232,7 +233,7 @@ def test_larger_images_are_refused_before_decoding(client, size):
     upload += struct.pack(">I", zlib.crc32(header)) + struct.pack(">I", 1000) + b"IDAT"
     answer = client.post("/predict", content=upload)
     assert answer.status_code == 413
-    assert "more than 50 megapixels" in answer.json()["detail"]
+    assert "more than 52 megapixels" in answer.json()["detail"]
 
 
 def _error_while_reading(messages) -> HTTPException:

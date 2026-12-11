@@ -122,7 +122,7 @@ is documented:
 | `GET /ready` | 200 once the model is loaded, a few seconds after the start. Until then, or if it cannot be loaded (the log says why), `/ready` and `/predict` answer 503. |
 
 An invalid upload gets an error that says what is wrong: 415 if it is not a JPEG, PNG or WEBP file,
-413 if it exceeds 10 MB or 50 megapixels, and 400 if the image is damaged. Images are only
+413 if it exceeds 10 MB or 52 megapixels, and 400 if the image is damaged. Images are only
 processed in memory, never stored.
 
 **5. Quality checks.**
