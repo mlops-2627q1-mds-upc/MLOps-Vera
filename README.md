@@ -101,7 +101,7 @@ Every stage logs a run to [MLflow](https://dagshub.com/AdriSegurao/MLOps-Vera.ml
 its CodeCarbon energy and emissions.
 
 **4. Serve the model** as a REST API. It needs the trained model of step 2
-(`models/classifier.joblib`) and downloads the CLIP weights (~350 MB) the first time.
+(`models/classifier.joblib`) and downloads the CLIP weights (~600 MB) the first time.
 
 ```bash
 make api                                                      # stop it with Ctrl+C
