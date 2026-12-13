@@ -56,6 +56,10 @@ DRIFT_REPORTS = Counter("vera_drift_reports", "Predictions sent to the drift ser
 class MetricsMiddleware:  # pylint: disable=too-few-public-methods  # an ASGI middleware
     """Count every request and time it, labelled by the endpoint that answered it.
 
+    A request is timed until the client has the whole answer. The background tasks that run after
+    it, such as the report to the drift service, are not part of it: a slow drift service must not
+    look like a slow API (NFR-8).
+
     The endpoint is its path template, not the URL, so unknown URLs (404) count as `other` and
     cannot create a label each. A plain ASGI middleware, so the uploads still arrive as a stream.
     """
@@ -67,24 +71,33 @@ class MetricsMiddleware:  # pylint: disable=too-few-public-methods  # an ASGI mi
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        start = time.perf_counter()
         status = 500  # if the app fails before answering
+        recorded = False
 
-        async def send_and_record_status(message: Message) -> None:
+        def finish() -> None:
+            nonlocal recorded
+            if recorded:
+                return
+            recorded = True
+            IN_PROGRESS.dec()
+            handler = getattr(scope.get("route"), "path", "other")
+            REQUESTS.labels(handler, scope["method"], str(status)).inc()
+            LATENCY.labels(handler).observe(time.perf_counter() - start)
+
+        async def send_and_record(message: Message) -> None:
             nonlocal status
             if message["type"] == "http.response.start":
                 status = message["status"]
             await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                finish()  # the client has the whole answer
 
-        start = time.perf_counter()
         IN_PROGRESS.inc()
         try:
-            await self.app(scope, receive, send_and_record_status)
+            await self.app(scope, receive, send_and_record)
         finally:
-            IN_PROGRESS.dec()
-            route = scope.get("route")
-            handler = getattr(route, "path", "other")
-            REQUESTS.labels(handler, scope["method"], str(status)).inc()
-            LATENCY.labels(handler).observe(time.perf_counter() - start)
+            finish()  # if the app failed before answering
 
 
 def metrics_response() -> Response:

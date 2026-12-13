@@ -4,9 +4,12 @@ The API runs with a fake model, as in `test_api.py`. The drift service has its o
 own environment (`monitoring/drift/tests`).
 """
 
+import asyncio
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import threading
+import time
+from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import create_autospec
 
@@ -77,6 +80,39 @@ def test_metrics_describe_the_decisions_and_the_model(client):
     assert _metric("vera_model_ready") == 1
     assert _metric("vera_model_info", version=api.app.version) == 1
     assert "vera_http_requests_in_progress" in text
+
+
+def test_latency_ends_when_the_client_has_the_answer(client, monkeypatch):
+    # A drift service that hangs: the report runs after the answer, so it is not API latency
+    monkeypatch.setattr(monitoring.DriftReporter, "report", lambda self, prediction: time.sleep(1))
+    before = _metric("vera_http_request_duration_seconds_sum", handler="/predict")
+    in_progress = _metric("vera_http_requests_in_progress")
+
+    assert client.post("/predict", content=_file("PNG")).status_code == 200
+    assert _metric("vera_http_request_duration_seconds_sum", handler="/predict") - before < 0.5
+    assert _metric("vera_http_requests_in_progress") == in_progress
+
+
+def test_a_request_that_fails_before_answering_counts_once_as_an_error():
+    async def failing_app(scope, _receive, _send):
+        scope["route"] = SimpleNamespace(path="/broken")
+        raise RuntimeError("no answer")
+
+    async def unused(*_args):
+        raise AssertionError("never called")
+
+    errors = {"handler": "/broken", "method": "GET", "status": "500"}
+    before = _metric("vera_http_requests_total", **errors)
+    in_progress = _metric("vera_http_requests_in_progress")
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            monitoring.MetricsMiddleware(failing_app)(
+                {"type": "http", "method": "GET"}, unused, unused
+            )
+        )
+
+    assert _metric("vera_http_requests_total", **errors) == before + 1
+    assert _metric("vera_http_requests_in_progress") == in_progress
 
 
 def test_metrics_are_not_in_the_documentation(client):
