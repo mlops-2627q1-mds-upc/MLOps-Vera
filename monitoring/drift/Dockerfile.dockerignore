@@ -1,0 +1,7 @@
+# Build context of monitoring/drift/Dockerfile (the repository root): only what the image needs
+*
+
+!monitoring/drift/pyproject.toml
+!monitoring/drift/uv.lock
+!monitoring/drift/drift_service.py
+!models/drift_reference.npz

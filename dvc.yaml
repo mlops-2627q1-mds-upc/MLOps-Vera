@@ -166,3 +166,23 @@ stages:
           x: n_images
           y: balanced_accuracy
           title: Validation balanced accuracy vs. training images (learning curve)
+
+  # Milestone 6: what the drift service compares the served images and scores with
+  drift_reference:
+    cmd: python -m mlops_vera.monitoring.reference
+    deps:
+      - mlops_vera/monitoring/reference.py
+      - mlops_vera/config.py
+      - mlops_vera/tracking.py
+      - mlops_vera/modeling/train.py
+      - mlops_vera/modeling/captions.py
+      - data/processed/embeddings
+      - data/processed/splits  # captions: one image per caption in the reference
+      - models/classifier.joblib
+    params:
+      - drift
+    outs:
+      - models/drift_reference.npz
+    metrics:
+      - reports/metrics/drift_reference.json:
+          cache: false

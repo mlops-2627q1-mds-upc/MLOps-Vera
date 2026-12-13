@@ -3,8 +3,10 @@
 #   lint         ruff, pylint, the DVC pipeline definition and dvc.lock
 #   tests        the tests with coverage >= 80% (except the model tests), then Pynblint
 #   model-tests  the model tests, on the model and data pulled from DagsHub with DVC
-#   docker       builds the image of the API and tries it with Docker Compose; on main, once the
-#                other jobs pass, publishes it to the GitHub Container Registry
+#   drift-tests  the tests of the drift service, in its own environment (monitoring/drift)
+#   docker       builds the images of the API and of the drift service, checks the Prometheus
+#                configuration and tries the whole stack with Docker Compose; on main, once the
+#                other jobs pass, publishes both images to the GitHub Container Registry
 name: CI
 
 on:
@@ -114,8 +116,27 @@ jobs:
             exit 1
           fi
 
+
+  drift-tests:
+    name: Drift service tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        # Its own environment: Alibi Detect needs numpy < 2 (see monitoring/drift/pyproject.toml)
+        working-directory: monitoring/drift
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.12"
+      - name: Install the locked dependencies of the drift service
+        run: uv sync --locked
+      - name: Run the tests with coverage
+        run: uv run pytest --cov=drift_service --cov-report=term-missing --cov-fail-under=80
+
   docker:
-    name: Docker image
+    name: Docker images
     # Needs the DagsHub secrets to pull the classifier, like the model tests
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
@@ -129,6 +150,11 @@ jobs:
           python-version: "3.12"
       - name: Install the locked dependencies
         run: uv sync --locked
+      - name: Check the Prometheus configuration and its alert rules
+        run: >-
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro"
+          --entrypoint promtool prom/prometheus:v3.5.0
+          check config /etc/prometheus/prometheus.yml
       - name: Give DVC access to DagsHub
         env:
           DAGSHUB_USERNAME: ${{ secrets.DAGSHUB_USERNAME }}
@@ -141,27 +167,37 @@ jobs:
           uv run dvc remote modify origin --local auth basic
           uv run dvc remote modify origin --local user "$DAGSHUB_USERNAME"
           uv run dvc remote modify origin --local password "$DAGSHUB_TOKEN"
-      # The image contains the classifier of dvc.lock, which `make lockcheck` ties to the code
-      - name: Pull the classifier
-        run: uv run dvc pull models/classifier.joblib
-      - name: Name the image after the commit
+      # The images contain the classifier and the drift reference of dvc.lock, which
+      # `make lockcheck` ties to the code
+      - name: Pull the classifier and the drift reference
+        run: uv run dvc pull models/classifier.joblib models/drift_reference.npz
+      - name: Name the images after the commit
         run: echo "TAG=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v4.4.1
       # The layers of the dependencies and of the CLIP weights (~1.5 GB) come from the cache of
       # GitHub Actions, so a change of the code only rebuilds the last layers
-      - name: Build the image
+      - name: Build the image of the API
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
           load: true
           tags: ${{ env.IMAGE }}:${{ env.TAG }}
           build-args: MODEL_VERSION=${{ env.TAG }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      # Starts the image as on the VM (docker-compose.yml) and waits until it is healthy, that
-      # is, until /ready answers 200: the model loads without any network access
-      - name: Start the service with Docker Compose
-        run: docker compose up --no-build --detach --wait --wait-timeout 120
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build the image of the drift service
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: monitoring/drift/Dockerfile
+          load: true
+          tags: ${{ env.IMAGE }}-drift:${{ env.TAG }}
+          cache-from: type=gha,scope=drift
+          cache-to: type=gha,mode=max,scope=drift
+      # Starts everything as on the VM (docker-compose.yml) and waits until the API and the drift
+      # service are healthy: the model loads without any network access
+      - name: Start the stack with Docker Compose
+        run: docker compose up --no-build --detach --wait --wait-timeout 180
       - name: Classify an image through the API
         run: |
           answer=$(curl --fail-with-body --silent --show-error \
@@ -169,19 +205,39 @@ jobs:
           echo "$answer"
           echo "$answer" | jq -e --arg tag "$TAG" \
             '(.label == "real" or .label == "ai_generated") and .model_version == $tag'
-      - name: Show the logs of the service
+      - name: Check that the prediction reached the drift service
+        run: |
+          sleep 2  # the API sends it once the client has its answer
+          curl --silent http://localhost:8080/metrics \
+            | grep -E '^vera_drift_reports_total\{outcome="sent"\} 1\.0$'
+      - name: Check that Prometheus collects every service
+        run: |
+          query='count(up == 1)'
+          for _ in $(seq 30); do
+            up=$(curl --silent --get http://localhost:9090/api/v1/query --data-urlencode "query=$query" \
+              | jq -r '.data.result[0].value[1] // 0')
+            [ "$up" = 4 ] && exit 0
+            sleep 2
+          done
+          curl --silent http://localhost:9090/api/v1/targets | jq '.data.activeTargets[] | {job: .labels.job, health, lastError}'
+          exit 1
+      - name: Check that Grafana has the dashboard
+        run: >-
+          curl --fail --silent http://localhost:3000/api/dashboards/uid/mlops-vera
+          | jq -e '.dashboard.panels | length > 20'
+      - name: Show the logs of the services
         if: always()
         run: docker compose logs
-      - name: Report the size of the image
+      - name: Report the size of the images
         run: |
-          docker image ls "$IMAGE:$TAG" --format '{{.Repository}}:{{.Tag}} {{.Size}}' \
+          docker image ls "$IMAGE*" --format '{{.Repository}}:{{.Tag}} {{.Size}}' \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
   publish:
-    name: Publish the image
+    name: Publish the images
     # Only what reaches main, and only if every check passed
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [lint, tests, model-tests, docker]
+    needs: [lint, tests, model-tests, drift-tests, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -196,7 +252,7 @@ jobs:
           python-version: "3.12"
       - name: Install the locked dependencies
         run: uv sync --locked
-      - name: Pull the classifier from DagsHub
+      - name: Pull the classifier and the drift reference from DagsHub
         env:
           DAGSHUB_USERNAME: ${{ secrets.DAGSHUB_USERNAME }}
           DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
@@ -204,8 +260,8 @@ jobs:
           uv run dvc remote modify origin --local auth basic
           uv run dvc remote modify origin --local user "$DAGSHUB_USERNAME"
           uv run dvc remote modify origin --local password "$DAGSHUB_TOKEN"
-          uv run dvc pull models/classifier.joblib
-      - name: Name the image after the commit
+          uv run dvc pull models/classifier.joblib models/drift_reference.npz
+      - name: Name the images after the commit
         run: echo "TAG=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v4.4.1
       - uses: docker/login-action@v4.8.0
@@ -213,9 +269,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # The same build as the docker job, so every layer comes from the cache. Each release keeps
-      # its commit as tag, so the VM can go back to any of them (NFR-11); `latest` is main
-      - name: Build and push the image
+      # The same builds as the docker job, so every layer comes from the cache. Each release
+      # keeps its commit as tag, so the VM can go back to any of them (NFR-11); `latest` is main
+      - name: Build and push the image of the API
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -224,4 +280,14 @@ jobs:
             ${{ env.IMAGE }}:${{ env.TAG }}
             ${{ env.IMAGE }}:latest
           build-args: MODEL_VERSION=${{ env.TAG }}
-          cache-from: type=gha
+          cache-from: type=gha,scope=api
+      - name: Build and push the image of the drift service
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: monitoring/drift/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}-drift:${{ env.TAG }}
+            ${{ env.IMAGE }}-drift:latest
+          cache-from: type=gha,scope=drift

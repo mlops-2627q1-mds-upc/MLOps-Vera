@@ -76,6 +76,11 @@ data:
 train:
 	uv run dvc repro train
 
+## Build the reference of the drift monitoring (Milestone 6)
+.PHONY: drift-reference
+drift-reference:
+	uv run dvc repro drift_reference
+
 ## Run the leave-one-generator-out study (MR-4: logo@<generator> -> logo_summary)
 .PHONY: logo
 logo:
@@ -91,21 +96,41 @@ validate:
 api:
 	uv run uvicorn mlops_vera.api.app:app --port 8080
 
-## Build the Docker image of the API (first: `uv run dvc pull models/classifier.joblib`)
+## Build the Docker images of the API and of the drift service
+## (first: `uv run dvc pull models/classifier.joblib models/drift_reference.npz`)
 .PHONY: docker-build
 docker-build:
 	MODEL_VERSION=$$(git describe --always --dirty --exclude='*') docker compose build
 
-## Build the image and start the API in Docker on http://localhost:8080, in the background
+## Build the images and start the API and its monitoring in Docker, in the background
 .PHONY: docker-up
 docker-up: docker-build
 	docker compose up -d --wait
-	@echo ">>> The API is ready on http://localhost:8080/docs (logs: docker compose logs -f)"
+	@echo ">>> API:        http://localhost:8080/docs"
+	@echo ">>> Grafana:    http://localhost:3000 (dashboard MLOps-Vera)"
+	@echo ">>> Prometheus: http://localhost:9090/alerts"
 
-## Stop the API started with `make docker-up`
+## Stop everything started with `make docker-up` (the metrics stay in Docker volumes)
 .PHONY: docker-down
 docker-down:
 	docker compose down
+
+## Send held-out images to the API to try the monitoring; SHIFT=blur (or dark, grayscale,
+## noise, small) changes them, so the drift service should find drift
+.PHONY: traffic
+traffic:
+	uv run python -m mlops_vera.monitoring.traffic --n 300 --shift $(or $(SHIFT),none)
+
+## Check the Prometheus configuration and its alert rules with promtool
+.PHONY: monitoring-check
+monitoring-check:
+	docker run --rm -v "$(CURDIR)/monitoring/prometheus:/etc/prometheus:ro" \
+		--entrypoint promtool prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+
+## Run the tests of the drift service, in its own environment (Alibi Detect needs numpy < 2)
+.PHONY: test-drift
+test-drift:
+	cd monitoring/drift && uv run pytest --cov=drift_service --cov-fail-under=80
 
 ## Run all tests with coverage, failing below 80% (NFR-3; `-m "not model"` skips the model tests)
 .PHONY: test

@@ -1,5 +1,7 @@
 """REST API of the detector (FR-3): `POST /predict`, `GET /health` and `GET /ready`.
 
+`GET /metrics` is for Prometheus (Milestone 6, see `monitoring.py`).
+
 Start it with `make api` and try it at http://localhost:8080/docs.
 
 Importing PyTorch and loading CLIP take several seconds, so the model is loaded once, in the
@@ -9,17 +11,18 @@ model cannot be loaded, the API keeps answering 503 and logs the cause.
 
 import asyncio
 from contextlib import asynccontextmanager
-from dataclasses import asdict
 import os
 import subprocess
+import time
 import traceback
 from typing import TYPE_CHECKING, Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 from PIL import Image
 
+from mlops_vera.api import monitoring
 from mlops_vera.api.schemas import ErrorResponse, PredictionResponse, StatusResponse
 from mlops_vera.api.validation import (
     FORMATS,
@@ -82,12 +85,15 @@ async def load_in_background() -> "Predictor":
         logger.error(f"The model could not be loaded: answering 503\n{traceback.format_exc()}")
         raise
     logger.success("The model is loaded: ready to predict")
+    monitoring.MODEL_READY.set(1)
     return predictor
 
 
 @asynccontextmanager
 async def lifespan(api: FastAPI):
     """Start loading the model when the API starts."""
+    monitoring.MODEL_READY.set(0)
+    api.state.drift = monitoring.DriftReporter()
     api.state.loading = asyncio.create_task(load_in_background())
     api.state.one_at_a_time = asyncio.Lock()
     yield
@@ -107,7 +113,10 @@ async def get_predictor(request: Request) -> "Predictor":
 
 def classify(predictor: "Predictor", upload: bytes) -> "Prediction":
     """Decode an upload and classify it."""
-    return predictor.predict(decode_image(upload))
+    start = time.perf_counter()
+    prediction = predictor.predict(decode_image(upload))
+    monitoring.record(prediction, time.perf_counter() - start)
+    return prediction
 
 
 def errors(descriptions: dict[int, str]) -> dict:
@@ -120,6 +129,8 @@ def errors(descriptions: dict[int, str]) -> dict:
 app = FastAPI(
     title="MLOps-Vera", description=DESCRIPTION, version=model_version(), lifespan=lifespan
 )
+app.add_middleware(monitoring.MetricsMiddleware)
+monitoring.MODEL_INFO.labels(app.version).set(1)
 
 
 @app.get("/health", summary="Is the service running?")
@@ -154,11 +165,21 @@ async def ready() -> StatusResponse:
     },
 )
 async def predict(
-    request: Request, predictor: Annotated["Predictor", Depends(get_predictor)]
+    request: Request,
+    predictor: Annotated["Predictor", Depends(get_predictor)],
+    background: BackgroundTasks,
 ) -> PredictionResponse:
     """Classify an image: the request body is the JPEG, PNG or WEBP file itself, not a form."""
     upload = await read_upload(request)
     # One image at a time: several large ones decoded together could fill the memory of the server
     async with request.app.state.one_at_a_time:
         prediction = await run_in_threadpool(classify, predictor, upload)
-    return PredictionResponse(**asdict(prediction), model_version=request.app.version)
+    # Sent to the drift service once the client has its answer
+    background.add_task(request.app.state.drift.report, prediction)
+    return PredictionResponse(**prediction.decision(), model_version=request.app.version)
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics():
+    """Metrics of the service, in the format of Prometheus (see `monitoring.py`)."""
+    return monitoring.metrics_response()
