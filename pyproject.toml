@@ -17,11 +17,11 @@ classifiers = [
     "Programming Language :: Python :: 3",
     
 ]
+# What the package needs to run, the API included: the Docker image installs only these.
+# The tools that only the pipeline and the checks use are in the `pipeline` and `dev` groups.
 dependencies = [
     "codecarbon>=3.3.1",
-    "dvc>=3.67.1",
     "fastapi>=0.141.1",
-    "great-expectations>=1.24.0",
     "huggingface-hub>=2.0.0",
     "joblib>=1.6.0",
     "loguru",
@@ -31,11 +31,9 @@ dependencies = [
     "open-clip-torch>=3.3.0",
     "pandas>=3.0.6",
     "pillow>=12.3.0",
-    "pip",
     "pyarrow>=25.0.1",
     "python-dotenv",
     "pyyaml>=6.0.3",
-    "ruff",
     "scikit-learn>=1.9.1",
     "torch>=2.14.0",
     "torchvision>=0.29.0",
@@ -94,7 +92,18 @@ dev = [
     "pylint>=4.0.8",
     "pytest>=9.1.1",
     "pytest-cov>=6.0",
+    "ruff",
 ]
+# Data versioning and validation of the DVC pipeline; not needed to serve the model
+pipeline = [
+    "dvc>=3.67.1",
+    "great-expectations>=1.24.0",
+    "pip",
+]
+
+[tool.uv]
+# `uv sync` installs everything, as before; the Docker image uses `--no-default-groups`
+default-groups = ["dev", "pipeline"]
 
 # CPU-only PyTorch wheels (the default Linux/Windows wheels bundle CUDA, ~2-3 GB).
 # macOS uses PyPI, whose wheels are already CPU/MPS.

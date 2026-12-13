@@ -1,0 +1,12 @@
+# The image gets only what the service needs. Everything else stays out of the build context:
+# the data, the notebooks, the reports, .env with its tokens, the virtual environment...
+*
+
+!pyproject.toml
+!uv.lock
+!params.yaml
+!mlops_vera/
+!models/classifier.joblib
+
+**/__pycache__
+**/*.py[cod]
