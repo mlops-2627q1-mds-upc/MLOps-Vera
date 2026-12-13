@@ -103,7 +103,7 @@ Every stage logs a run to [MLflow](https://dagshub.com/AdriSegurao/MLOps-Vera.ml
 its CodeCarbon energy and emissions.
 
 **4. Serve the model** as a REST API. It needs the trained model of step 2
-(`models/classifier.joblib`) and downloads the CLIP weights (~350 MB) the first time.
+(`models/classifier.joblib`) and downloads the CLIP weights (~600 MB) the first time.
 
 ```bash
 make api                                                      # stop it with Ctrl+C
@@ -124,7 +124,7 @@ is documented:
 | `GET /ready` | 200 once the model is loaded, a few seconds after the start. Until then, or if it cannot be loaded (the log says why), `/ready` and `/predict` answer 503. |
 
 An invalid upload gets an error that says what is wrong: 415 if it is not a JPEG, PNG or WEBP file,
-413 if it exceeds 10 MB or 50 megapixels, and 400 if the image is damaged. Images are only
+413 if it exceeds 10 MB or 52 megapixels, and 400 if the image is damaged. Images are only
 processed in memory, never stored.
 
 **Or serve it with Docker.** The image contains the classifier and the CLIP weights, so it needs
