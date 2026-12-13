@@ -4,11 +4,13 @@
 - Resize to `img_size`     -> removes the resolution shortcut.
 - Re-encode as JPEG (fixed quality) -> removes format/compression differences.
 
-The same `preprocess_image` function must be reused at serving time (requirement FR-5). The run
-is logged to MLflow (experiment `vera-data`) with an example caption group after preprocessing.
+The serving path must reuse `save_model_input`, the function that writes each image, so it sees
+images exactly as the model was trained on them (requirement FR-5). The run is logged to MLflow
+(experiment `vera-data`) with an example caption group after preprocessing.
 """
 
 from pathlib import Path
+from typing import BinaryIO
 
 from loguru import logger
 from matplotlib.figure import Figure
@@ -43,6 +45,14 @@ def preprocess_image(img: Image.Image, size: int) -> Image.Image:
     return img.resize((size, size), Image.Resampling.BICUBIC)
 
 
+def save_model_input(img: Image.Image, fp: Path | BinaryIO, size: int, jpeg_quality: int) -> None:
+    """Write `img` as the model sees it: `preprocess_image`, then JPEG at `jpeg_quality`.
+
+    The `preprocess` stage writes it to a file and the serving path (`predict.to_model_input`)
+    to memory, so both give the model the same pixels (FR-5)."""
+    preprocess_image(img, size).save(fp, format="JPEG", quality=jpeg_quality)
+
+
 def plot_caption_group(meta: pd.DataFrame, images_dir: Path) -> Figure:
     """The preprocessed images of the first caption: one real photo and its generated siblings
     should be indistinguishable in size and format, only in content."""
@@ -72,8 +82,7 @@ def main(
     for row in tqdm(meta.itertuples(), total=len(meta), desc="preprocess"):
         rel = f"images/{row.image_id}.jpg"
         with Image.open(input_dir / row.file) as im:
-            out = preprocess_image(im, p["img_size"])
-        out.save(output_dir / rel, format="JPEG", quality=p["jpeg_quality"])
+            save_model_input(im, output_dir / rel, p["img_size"], p["jpeg_quality"])
         files.append(rel)
 
     meta = meta.rename(columns={"width": "orig_width", "height": "orig_height"})

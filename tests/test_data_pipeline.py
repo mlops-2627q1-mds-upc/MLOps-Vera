@@ -17,7 +17,7 @@ import pytest
 from mlops_vera import dataset, features, split
 from mlops_vera.config import load_params
 from mlops_vera.dataset import fetch_images, read_metadata, select_captions
-from mlops_vera.features import preprocess_image
+from mlops_vera.features import preprocess_image, save_model_input
 from mlops_vera.split import caption_grouped_split
 
 
@@ -117,6 +117,33 @@ def test_preprocess_handles_unusual_uploads(img):
 def test_preprocess_puts_transparent_areas_on_white():
     hidden_black = Image.new("RGBA", (100, 80), (0, 0, 0, 0))  # fully transparent black
     assert preprocess_image(hidden_black, 224).getextrema() == ((255, 255),) * 3
+
+
+def _noisy(h: int, w: int) -> Image.Image:
+    return Image.fromarray(np.random.default_rng(0).integers(0, 256, (h, w, 3), dtype=np.uint8))
+
+
+def test_save_model_input_writes_a_square_rgb_jpeg(tmp_path):
+    save_model_input(Image.new("RGBA", (300, 200)), tmp_path / "a.jpg", 224, jpeg_quality=90)
+    with Image.open(tmp_path / "a.jpg") as im:
+        assert (im.format, im.mode, im.size) == ("JPEG", "RGB", (224, 224))
+
+
+def test_save_model_input_writes_the_same_bytes_to_a_file_and_to_memory(tmp_path):
+    # The `preprocess` stage writes to a file, the serving path to memory (FR-5)
+    save_model_input(_noisy(60, 90), tmp_path / "stage.jpg", 32, jpeg_quality=90)
+    buf = io.BytesIO()
+    save_model_input(_noisy(60, 90), buf, 32, jpeg_quality=90)
+    assert buf.getvalue() == (tmp_path / "stage.jpg").read_bytes()
+
+
+def test_save_model_input_applies_the_jpeg_quality():
+    sizes = []
+    for quality in (50, 95):
+        buf = io.BytesIO()
+        save_model_input(_noisy(60, 90), buf, 64, jpeg_quality=quality)
+        sizes.append(len(buf.getvalue()))
+    assert sizes[0] < sizes[1]
 
 
 def test_split_has_no_caption_leakage():
