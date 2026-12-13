@@ -86,6 +86,11 @@ logo:
 validate:
 	uv run dvc repro validate_data
 
+## Serve the trained model as a REST API on http://localhost:8080 (try it at /docs)
+.PHONY: api
+api:
+	uv run uvicorn mlops_vera.api.app:app --port 8080
+
 ## Run all tests with coverage, failing below 80% (NFR-3; `-m "not model"` skips the model tests)
 .PHONY: test
 test:
