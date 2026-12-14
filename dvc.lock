@@ -661,3 +661,50 @@ stages:
       hash: md5
       md5: 858891da43b6ed09c327e5c0cdd99747
       size: 246
+  evaluate:
+    cmd: python -m mlops_vera.modeling.evaluate
+    deps:
+    - path: data/processed/embeddings
+      hash: md5
+      md5: 7555c32ba49cc55ecfe988caa564b3ad.dir
+      size: 16956065
+      nfiles: 4
+    - path: data/processed/splits
+      hash: md5
+      md5: d251caf379d9996e995eee59ff9983b0.dir
+      size: 1074722
+      nfiles: 3
+    - path: mlops_vera/config.py
+      hash: md5
+      md5: 96018a1431a0cc2b6bd25acd02c0e9f3
+      size: 1624
+    - path: mlops_vera/modeling/captions.py
+      hash: md5
+      md5: f2fcd746d07d22d50c4bce8a0ec01987
+      size: 776
+    - path: mlops_vera/modeling/evaluate.py
+      hash: md5
+      md5: fd62cc1aa5a73c2a279b5eb9af5d3d23
+      size: 5857
+    - path: mlops_vera/modeling/train.py
+      hash: md5
+      md5: 341f49d77795d816294d43aeb67227f9
+      size: 8203
+    - path: mlops_vera/tracking.py
+      hash: md5
+      md5: 6f44ad033abb8c3be8105ae775b0f7bb
+      size: 5865
+    - path: models/classifier.joblib
+      hash: md5
+      md5: 9e232ba7a8e63d55d60402e1a7aeeb27
+      size: 16024
+    params:
+      params.yaml:
+        evaluate:
+          n_bootstrap: 1000
+          seed: 42
+    outs:
+    - path: reports/metrics/test_metrics.json
+      hash: md5
+      md5: 91ab8da4a49f7c6397313553fa94c90a
+      size: 1727

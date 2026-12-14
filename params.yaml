@@ -55,6 +55,14 @@ train:
   max_iter: 1000
   seed: 42
 
+evaluate:
+  # Final evaluation of the trained model on the held-out test split (1,128 images from 120
+  # captions), at the threshold tuned on validation: nothing is chosen on the test split.
+  # Bootstrap resamples for the 95% confidence interval of each metric. Whole captions are
+  # resampled, as in `logo`.
+  n_bootstrap: 1000
+  seed: 42
+
 logo:
   # Leave-one-generator-out (MR-4): one `logo@<generator>` stage per entry. Each run trains the
   # `train` head without that generator and tests it on real images + that generator only.

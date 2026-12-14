@@ -45,7 +45,7 @@ Based on [Cookiecutter Data Science](https://cookiecutter-data-science.drivendat
 │   ├── split.py           #   stage `split`
 │   ├── metadata.py        #   stage `image_metadata`
 │   ├── validate.py        #   stage `validate_data` (Great Expectations)
-│   ├── modeling/          #   stages `embed`, `train`, `logo`, `learning_curve`;
+│   ├── modeling/          #   stages `embed`, `train`, `evaluate`, `logo`, `learning_curve`;
 │   │                      #   `predict`: serving path (raw image -> decision)
 │   ├── api/               #   REST API that serves the model (FastAPI), with its metrics
 │   └── monitoring/        #   stage `drift_reference`; `traffic`: test traffic for the monitoring
@@ -91,7 +91,8 @@ uv run dvc status   # "Data and pipelines are up to date" = workspace matches dv
 ```
 
 Single parts of the pipeline: `make data` (download → split), `make validate` (Great
-Expectations), `make train` (embed → train), `make logo` (leave-one-generator-out). Results:
+Expectations), `make train` (embed → train), `make evaluate` (final evaluation on the held-out
+test split), `make logo` (leave-one-generator-out). Results:
 `uv run dvc metrics show` and `uv run dvc plots show`.
 
 **3. Run experiments.** Hyper-parameters live in `params.yaml`; override them per experiment:
