@@ -76,6 +76,11 @@ data:
 train:
 	uv run dvc repro train
 
+## Evaluate the trained model on the held-out test split (... -> train -> evaluate)
+.PHONY: evaluate
+evaluate:
+	uv run dvc repro evaluate
+
 ## Build the reference of the drift monitoring (Milestone 6)
 .PHONY: drift-reference
 drift-reference:

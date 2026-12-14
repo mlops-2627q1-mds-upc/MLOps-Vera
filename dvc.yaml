@@ -98,6 +98,26 @@ stages:
       - reports/metrics/train_metrics.json:
           cache: false
 
+  # Final evaluation (NFR-10, NFR-12): the trained model on the held-out test split, at the
+  # threshold tuned on validation. Nothing is tuned on the test split. The API serves the results
+  # at GET /model.
+  evaluate:
+    cmd: python -m mlops_vera.modeling.evaluate
+    deps:
+      - mlops_vera/modeling/evaluate.py
+      - mlops_vera/config.py
+      - mlops_vera/tracking.py
+      - mlops_vera/modeling/train.py
+      - mlops_vera/modeling/captions.py
+      - data/processed/embeddings
+      - data/processed/splits  # captions, for the caption-level bootstrap
+      - models/classifier.joblib
+    params:
+      - evaluate
+    metrics:
+      - reports/metrics/test_metrics.json:
+          cache: false
+
   # Leave-one-generator-out (MR-4): one stage per held-out generator, e.g. `dvc repro logo@sd3`.
   # Reuses the embeddings, so only the affected branches re-run when a param or script changes.
   logo:

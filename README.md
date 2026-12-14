@@ -45,7 +45,7 @@ Based on [Cookiecutter Data Science](https://cookiecutter-data-science.drivendat
 │   ├── split.py           #   stage `split`
 │   ├── metadata.py        #   stage `image_metadata`
 │   ├── validate.py        #   stage `validate_data` (Great Expectations)
-│   ├── modeling/          #   stages `embed`, `train`, `logo`, `learning_curve`;
+│   ├── modeling/          #   stages `embed`, `train`, `evaluate`, `logo`, `learning_curve`;
 │   │                      #   `predict`: serving path (raw image -> decision)
 │   ├── api/               #   REST API that serves the model (FastAPI), with its metrics
 │   └── monitoring/        #   stage `drift_reference`; `traffic`: test traffic for the monitoring
@@ -91,7 +91,8 @@ uv run dvc status   # "Data and pipelines are up to date" = workspace matches dv
 ```
 
 Single parts of the pipeline: `make data` (download → split), `make validate` (Great
-Expectations), `make train` (embed → train), `make logo` (leave-one-generator-out). Results:
+Expectations), `make train` (embed → train), `make evaluate` (final evaluation on the held-out
+test split), `make logo` (leave-one-generator-out). Results:
 `uv run dvc metrics show` and `uv run dvc plots show`.
 
 **3. Run experiments.** Hyper-parameters live in `params.yaml`; override them per experiment:
@@ -123,15 +124,16 @@ is documented:
 | --- | --- |
 | `POST /predict` | The label, the score (probability that the image is AI-generated), the threshold it is compared with and the model version (Git commit). The request body is the image file itself, not a form. |
 | `GET /health` | 200 while the service is running. |
-| `GET /ready` | 200 once the model is loaded, a few seconds after the start. Until then, or if it cannot be loaded (the log says why), `/ready` and `/predict` answer 503. |
+| `GET /ready` | 200 once the model is loaded, a few seconds after the start. Until then, or if it cannot be loaded (the log says why), `/ready`, `/predict` and `/model` answer 503. |
+| `GET /model` | The model version, the threshold and the results of the model on the held-out test split: every metric with its 95% confidence interval, overall and for each generator (see the [model card](docs/model_card.md)). |
 
 An invalid upload gets an error that says what is wrong: 415 if it is not a JPEG, PNG or WEBP file,
 413 if it exceeds 10 MB or 52 megapixels, and 400 if the image is damaged. Images are only
 processed in memory, never stored.
 
-**Or serve it with Docker, with its monitoring.** The image of the API contains the classifier
-and the CLIP weights, so it needs no network once built, and it reports the commit it was built
-from as `model_version`:
+**Or serve it with Docker, with its monitoring.** The image of the API contains the classifier,
+its test results and the CLIP weights, so it needs no network once built, and it reports the
+commit it was built from as `model_version`:
 
 ```bash
 uv run dvc pull models/classifier.joblib models/drift_reference.npz   # what the images contain

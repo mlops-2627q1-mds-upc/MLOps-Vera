@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 #
-# Image of the prediction service (FR-3): the REST API, with the trained classifier and the CLIP
-# weights inside, so a container answers without reaching GitHub, DagsHub or the Hugging Face Hub.
+# Image of the prediction service (FR-3): the REST API, with the trained classifier, its results on
+# the test split and the CLIP weights inside, so a container answers without reaching GitHub,
+# DagsHub or the Hugging Face Hub.
 #
 # Build it from the repository root, after `dvc pull models/classifier.joblib`:
 #
@@ -43,7 +44,7 @@ RUN /app/.venv/bin/python -c \
     "import open_clip; open_clip.create_model('${CLIP_ARCH}', pretrained='${CLIP_PRETRAINED}')"
 
 
-# ---- 3. The service: the environment, the weights, the code and the classifier ----------------
+# ---- 3. The service: the environment, the weights, the code and the model --------------------
 FROM python:${PYTHON_VERSION}-slim AS service
 
 # Runs as a user without privileges, which can read the application but not change it
@@ -64,9 +65,11 @@ COPY --from=weights /opt/huggingface /opt/huggingface
 COPY params.yaml ./
 COPY mlops_vera ./mlops_vera
 COPY models/classifier.joblib ./models/
+COPY reports/metrics/test_metrics.json ./reports/metrics/
 
-# Fail the build, rather than the start of a container, if the model cannot be loaded offline
-RUN python -c "from mlops_vera.api.app import load_predictor; load_predictor()"
+# Fail the build, rather than the start of a container, if the model cannot be loaded offline or
+# if the test results that GET /model serves are not those of this model
+RUN python -c "from mlops_vera.api.app import describe_model, load_predictor; describe_model(load_predictor(), 'build')"
 
 # The Git commit of the release, which every answer reports (NFR-10). Set last: it changes with
 # every commit, and the layers after it are rebuilt whenever it changes.

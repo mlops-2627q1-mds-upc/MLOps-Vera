@@ -1,6 +1,6 @@
 # The image of the API gets only what it needs (the drift service has
 # monitoring/drift/Dockerfile.dockerignore). Everything else stays out of the build context:
-# the data, the notebooks, the reports, .env with its tokens, the virtual environment...
+# the data, the notebooks, the other reports, .env with its tokens, the virtual environment...
 *
 
 !pyproject.toml
@@ -8,6 +8,7 @@
 !params.yaml
 !mlops_vera/
 !models/classifier.joblib
+!reports/metrics/test_metrics.json
 
 **/__pycache__
 **/*.py[cod]
