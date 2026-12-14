@@ -1,0 +1,16 @@
+# Alertmanager of Milestone 6. Prometheus sends it the alerts that fire (alerts.yml in
+# monitoring/prometheus), and it posts them to the team's Discord channel, then again once they
+# are resolved. The URL of the webhook is a secret, so it is not in this file: Docker Compose
+# passes it as the secret discord_webhook_url (see docker-compose.yml).
+# `make monitoring-check` validates this file with amtool, and CI does too.
+route:
+  receiver: discord
+  # One message for all the alerts of a rule, e.g. the disks that are almost full
+  group_by: [alertname]
+  # An alert that is still firing is posted again every 4 hours, so it is not forgotten
+  repeat_interval: 4h
+
+receivers:
+  - name: discord
+    discord_configs:
+      - webhook_url_file: /run/secrets/discord_webhook_url

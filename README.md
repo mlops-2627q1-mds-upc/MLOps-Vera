@@ -49,10 +49,11 @@ Based on [Cookiecutter Data Science](https://cookiecutter-data-science.drivendat
 │   │                      #   `predict`: serving path (raw image -> decision)
 │   ├── api/               #   REST API that serves the model (FastAPI), with its metrics
 │   └── monitoring/        #   stage `drift_reference`; `traffic`: test traffic for the monitoring
-├── monitoring/            # Drift service (Alibi Detect), Prometheus and its alerts, Grafana
+├── monitoring/            # Drift service (Alibi Detect), Prometheus, Alertmanager, Grafana
 ├── models/                # Trained classifier and drift reference (DVC)
 ├── notebooks/             # Exploratory data analysis
 ├── reports/               # LaTeX report, milestone write-ups, metrics/ (DVC metrics)
+├── secrets/               # Placeholder of the Discord webhook; the real one is git-ignored
 ├── tests/                 # Pytest suite: unit tests (offline) and model tests (need dvc pull)
 ├── dvc.yaml / dvc.lock    # Pipeline definition and its locked state
 ├── params.yaml            # Pipeline hyper-parameters
@@ -145,7 +146,8 @@ make docker-down                                                     # stop it
 step 6). It uses [`docker-compose.yml`](docker-compose.yml), which runs the services as on the VM:
 they restart after a crash and cannot write to disk, and the API gets at most 2 GB of memory. CI
 publishes the images of every commit of `main` to the GitHub Container Registry, so the VM only
-needs Docker, this file and the `monitoring/` folder:
+needs Docker, this file, the `monitoring/` folder and the URL of the Discord webhook for the
+alerts, in a git-ignored file that `.env` names (see [`.env.example`](.env.example)):
 
 ```bash
 TAG=<commit> docker compose up -d --no-build   # TAG=latest (the default) is the last one of main
@@ -170,6 +172,7 @@ environment and tests: `make test-drift`.
 | --- | --- |
 | [Grafana](http://localhost:3000) | Dashboard *MLOps-Vera*: availability, latency against the 300 ms of NFR-8, errors, decisions, distribution of the scores, drift and resources. Anonymous read-only access; the admin password is `GRAFANA_ADMIN_PASSWORD` in `.env`. |
 | [Prometheus](http://localhost:9090/alerts) | Collects the metrics of the API (`/metrics`), of the drift service and of the machine (node-exporter) every 15 s, and evaluates the [alert rules](monitoring/prometheus/alerts.yml): each says what is wrong and what to check first. |
+| [Alertmanager](http://localhost:9093) | Posts the alerts that fire to the team's Discord channel, one message per rule, again every 4 hours while it fires and once it is resolved ([configuration](monitoring/alertmanager/alertmanager.yml)). The URL of the webhook is a secret, read from a git-ignored file: without it, the alerts are only seen in Prometheus and Grafana. |
 | Drift service | [Alibi Detect](monitoring/drift/drift_service.py) compares the last 200 images that the API classified with the training images (KS tests on the principal components of their CLIP features) and their scores with those of the validation split, every 50 images. The API sends it the features and the score of each image, never the image. |
 
 The drift service compares with `models/drift_reference.npz`, which the DVC stage
