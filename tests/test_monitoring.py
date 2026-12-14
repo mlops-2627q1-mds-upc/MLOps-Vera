@@ -11,7 +11,6 @@ import threading
 import time
 from types import SimpleNamespace
 from typing import ClassVar
-from unittest.mock import create_autospec
 
 from fastapi.testclient import TestClient
 import numpy as np
@@ -20,8 +19,8 @@ import pytest
 
 from mlops_vera.api import app as api
 from mlops_vera.api import monitoring
-from mlops_vera.modeling.predict import Prediction, Predictor
-from tests.test_api import DECISION, _file, _ready_once_loaded
+from mlops_vera.modeling.predict import Prediction
+from tests.test_api import DECISION, _fake_predictor, _file, _ready_once_loaded, _serve
 
 FEATURES = np.arange(4, dtype=np.float32)
 
@@ -31,11 +30,11 @@ def _metric(name: str, **labels) -> float:
 
 
 @pytest.fixture(name="predictor")
-def fixture_predictor(monkeypatch):
+def fixture_predictor(monkeypatch, tmp_path):
     """Fake model whose predictions carry backbone features, as the real ones do."""
-    predictor = create_autospec(Predictor, instance=True)
+    predictor = _fake_predictor()
     predictor.predict.return_value = Prediction(**DECISION, features=FEATURES)
-    monkeypatch.setattr(api, "load_predictor", lambda: predictor)
+    _serve(predictor, monkeypatch, tmp_path)
     return predictor
 
 

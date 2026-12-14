@@ -1,16 +1,18 @@
-"""REST API of the detector (FR-3): `POST /predict`, `GET /health` and `GET /ready`.
+"""REST API of the detector (FR-3): `POST /predict`, `GET /model`, `GET /health` and `GET /ready`.
 
 `GET /metrics` is for Prometheus (Milestone 6, see `monitoring.py`).
 
 Start it with `make api` and try it at http://localhost:8080/docs.
 
 Importing PyTorch and loading CLIP take several seconds, so the model is loaded once, in the
-background, while the API already answers: with a 503 error until it can predict (NFR-9). If the
-model cannot be loaded, the API keeps answering 503 and logs the cause.
+background, while the API already answers: with a 503 error until it can predict (NFR-9). The
+results of the model on the test split, which `GET /model` gives, are loaded with it. If either
+cannot be loaded, the API keeps answering 503 and logs the cause.
 """
 
 import asyncio
 from contextlib import asynccontextmanager
+import json
 import os
 import subprocess
 import time
@@ -23,7 +25,12 @@ from loguru import logger
 from PIL import Image
 
 from mlops_vera.api import monitoring
-from mlops_vera.api.schemas import ErrorResponse, PredictionResponse, StatusResponse
+from mlops_vera.api.schemas import (
+    ErrorResponse,
+    ModelResponse,
+    PredictionResponse,
+    StatusResponse,
+)
 from mlops_vera.api.validation import (
     FORMATS,
     MAX_MEGABYTES,
@@ -31,16 +38,20 @@ from mlops_vera.api.validation import (
     decode_image,
     read_upload,
 )
-from mlops_vera.config import PROJ_ROOT
+from mlops_vera.config import METRICS_DIR, PROJ_ROOT
 
 if TYPE_CHECKING:
     from mlops_vera.modeling.predict import Prediction, Predictor
 
 DESCRIPTION = """Tells whether an image is a real photo or AI-generated.
 
-Images are only processed in memory and never stored. The answer is an estimate, not a proof: the
+Images are only processed in memory and never stored. The answer is an estimate, not a proof:
+`GET /model` gives the results of the model on images it never saw, and the
 [model card](https://github.com/mlops-2627q1-mds-upc/MLOps-Vera/blob/main/docs/model_card.md)
 describes how often the model is right and its known limitations."""
+
+# Results of the model on the held-out test split, written by the DVC stage `evaluate`
+TEST_RESULTS_PATH = METRICS_DIR / "test_metrics.json"
 
 # Errors of the endpoints, as documented at /docs
 NOT_READY = {503: "The model is still loading, or it could not be loaded"}
@@ -76,10 +87,28 @@ def load_predictor() -> "Predictor":
     return predictor
 
 
-async def load_in_background() -> "Predictor":
-    """Load the model in a thread, so the API can answer meanwhile, and log the result."""
+def describe_model(predictor: "Predictor", version: str) -> ModelResponse:
+    """Answer of `GET /model`: the version and the threshold of the loaded model, and its results
+    on the test split (NFR-10).
+
+    The results must have been computed at the threshold of this model: otherwise they describe
+    another one, e.g. after a training without `dvc repro` of the stage `evaluate`."""
+    results = json.loads(TEST_RESULTS_PATH.read_text(encoding="utf-8"))
+    description = ModelResponse(model_version=version, **results)
+    if description.threshold != predictor.threshold:
+        raise ValueError(
+            f"{TEST_RESULTS_PATH.name} has the results of a model with the threshold "
+            f"{description.threshold}, not {predictor.threshold}: run `dvc repro evaluate`"
+        )
+    return description
+
+
+async def load_in_background(api: FastAPI) -> "Predictor":
+    """Load the model in a thread, so the API can answer meanwhile, then its description, and log
+    the result."""
     try:
         predictor = await run_in_threadpool(load_predictor)
+        api.state.description = describe_model(predictor, api.version)
     except Exception:
         # Not logger.exception: it also prints the values of variables, such as access tokens
         logger.error(f"The model could not be loaded: answering 503\n{traceback.format_exc()}")
@@ -94,7 +123,7 @@ async def lifespan(api: FastAPI):
     """Start loading the model when the API starts."""
     monitoring.MODEL_READY.set(0)
     api.state.drift = monitoring.DriftReporter()
-    api.state.loading = asyncio.create_task(load_in_background())
+    api.state.loading = asyncio.create_task(load_in_background(api))
     api.state.one_at_a_time = asyncio.Lock()
     yield
     # If it stops while loading: a thread cannot be interrupted, so let it finish
@@ -148,6 +177,19 @@ async def health() -> StatusResponse:
 async def ready() -> StatusResponse:
     """Readiness check: the model is loaded, so the service can predict."""
     return StatusResponse()
+
+
+@app.get(
+    "/model",
+    summary="Which model answers, and how good is it?",
+    dependencies=[Depends(get_predictor)],
+    responses=errors(NOT_READY),
+)
+async def deployed_model(request: Request) -> ModelResponse:
+    """The model that answers: its version and its threshold, as in every prediction, and how it
+    did on the held-out test split, whose images it never saw (NFR-10). Each metric comes with
+    its 95% confidence interval; the targets are those of the model card."""
+    return request.app.state.description
 
 
 @app.post(

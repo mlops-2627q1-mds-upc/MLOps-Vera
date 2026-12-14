@@ -99,7 +99,8 @@ stages:
           cache: false
 
   # Final evaluation (NFR-10, NFR-12): the trained model on the held-out test split, at the
-  # threshold tuned on validation. Nothing is tuned on the test split.
+  # threshold tuned on validation. Nothing is tuned on the test split. The API serves the results
+  # at GET /model.
   evaluate:
     cmd: python -m mlops_vera.modeling.evaluate
     deps:

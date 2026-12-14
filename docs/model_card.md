@@ -58,7 +58,7 @@ A caption-grouped subsample of Defactify (800 captions with all six sources; 5,3
 
 ## Quantitative analyses
 
-**Final evaluation on the held-out test split (NFR-10).** The selected model, at its threshold tuned on validation, classifies the 1,128 test images, which neither training nor model selection used (DVC stage `evaluate`, results in `reports/metrics/test_metrics.json`). The 95% confidence intervals come from a bootstrap that resamples whole captions, as in the leave-one-generator-out study below:
+**Final evaluation on the held-out test split (NFR-10).** The selected model, at its threshold tuned on validation, classifies the 1,128 test images, which neither training nor model selection used (DVC stage `evaluate`, results in `reports/metrics/test_metrics.json`, which the API serves at `GET /model`). The 95% confidence intervals come from a bootstrap that resamples whole captions, as in the leave-one-generator-out study below:
 
 | Metric | Test (95% CI) | Validation | Target |
 | --- | --- | --- | --- |

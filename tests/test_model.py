@@ -6,8 +6,8 @@ the embeddings and the images. They check that the model
 - meets the model-card targets (MR-1 to MR-3) and detects every generator, on validation and on the
   held-out test split: a retrained model that misses them on the test split fails CI, so it is
   never deployed (NFR-12);
-- has the test results that `reports/metrics/test_metrics.json` publishes (stage `evaluate`),
-  which `dvc repro` reproduces within 0.001 (NFR-10, NFR-12);
+- has the test results that `reports/metrics/test_metrics.json` publishes (stage `evaluate`) and
+  `GET /model` serves, which `dvc repro` reproduces within 0.001 (NFR-10, NFR-12);
 - classifies at the threshold tuned on validation (MR-5), and retraining reproduces it (NFR-12);
 - gives the same embeddings when an image goes through the serving path (`Predictor`: raw
   image -> `preprocess_image` -> backbone), i.e. no training/serving skew (FR-5);

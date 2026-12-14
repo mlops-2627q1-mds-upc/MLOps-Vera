@@ -6,9 +6,11 @@ also marked `model`. They check that the API
 - answers 503 from the start until the model is loaded (NFR-9);
 - gives an uploaded image the same score as the training pipeline (FR-5), with the threshold and
   the version of the model (NFR-10);
+- describes the model it serves with its results on the test split (NFR-10);
 - answers invalid uploads with an error and keeps running (NFR-6), without logging them (NFR-7).
 """
 
+import json
 import os
 import socket
 import subprocess
@@ -22,7 +24,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mlops_vera.config import CLASSIFIER_PATH, EMBEDDINGS_DIR, RAW_DEFACTIFY_DIR, SPLITS_DIR
+from mlops_vera.config import (
+    CLASSIFIER_PATH,
+    EMBEDDINGS_DIR,
+    METRICS_DIR,
+    RAW_DEFACTIFY_DIR,
+    SPLITS_DIR,
+)
 from mlops_vera.modeling.predict import LABELS
 from mlops_vera.modeling.train import load_split
 
@@ -93,6 +101,15 @@ def test_predictions_match_the_training_pipeline(api):
     assert [a["label"] for a in answers] == [LABELS[int(s >= bundle["threshold"])] for s in scores]
     assert {a["threshold"] for a in answers} == {bundle["threshold"]}
     assert {a["model_version"] for a in answers} == {VERSION}
+
+
+def test_describes_the_model_with_its_results_on_the_test_split(api):
+    published = json.loads((METRICS_DIR / "test_metrics.json").read_text(encoding="utf-8"))
+    answer = api.client.get("/model")
+
+    assert answer.status_code == 200
+    assert answer.json() == {"model_version": VERSION} | published
+    assert published["threshold"] == joblib.load(CLASSIFIER_PATH)["threshold"]
 
 
 def test_invalid_uploads_get_an_error_and_the_service_keeps_running(api):

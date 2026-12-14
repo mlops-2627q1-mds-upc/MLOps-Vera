@@ -210,6 +210,12 @@ jobs:
           sleep 2  # the API sends it once the client has its answer
           curl --silent http://localhost:8080/metrics \
             | grep -E '^vera_drift_reports_total\{outcome="sent"\} 1\.0$'
+      - name: Describe the model through the API
+        run: |
+          answer=$(curl --fail-with-body --silent --show-error http://localhost:8080/model)
+          echo "$answer"
+          echo "$answer" | jq -e --arg tag "$TAG" --slurpfile published reports/metrics/test_metrics.json \
+            '.model_version == $tag and del(.model_version) == $published[0]'
       - name: Check that Prometheus collects every service
         run: |
           query='count(up == 1)'

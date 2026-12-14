@@ -7,6 +7,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import io
 import itertools
+import json
 import os
 from pathlib import Path
 import struct
@@ -24,18 +25,32 @@ from PIL import Image
 import pytest
 
 from mlops_vera.api import app as api
-from mlops_vera.api.schemas import PredictionResponse
+from mlops_vera.api.schemas import ModelResponse, PredictionResponse
 from mlops_vera.api.validation import FORMATS, read_upload
 from mlops_vera.modeling.predict import LABELS, Prediction, Predictor
+from mlops_vera.modeling.train import GENERATORS
 
 MB = 1024**2
 DECISION = {"label": "ai_generated", "score": 0.9, "threshold": 0.57}
+ESTIMATE = {"value": 0.9, "ci_low": 0.85, "ci_high": 0.95}
+METRICS = ["balanced_accuracy", "f1_macro", "recall_real", "pr_auc_real", "recall_ai", "roc_auc"]
+# Results on the test split, as the DVC stage `evaluate` writes them for the fake model
+RESULTS = {
+    "threshold": DECISION["threshold"],
+    "test_split": {
+        "images": {"real": 2, "ai_generated": 10},
+        "captions": 2,
+        "metrics": dict.fromkeys(METRICS, ESTIMATE),
+        "recall_per_generator": {"sd3": ESTIMATE},
+    },
+}
 
 
 def _fake_predictor() -> Mock:
     """Model with the interface of `Predictor` that always takes the same decision."""
     predictor = create_autospec(Predictor, instance=True)
     predictor.predict.return_value = Prediction(**DECISION)
+    predictor.threshold = DECISION["threshold"]
     return predictor
 
 
@@ -55,11 +70,19 @@ def _ready_once_loaded(client: TestClient):
     return answer
 
 
+def _serve(predictor: Mock, monkeypatch, tmp_path) -> None:
+    """Make the API load the fake model and test results that match it, not the real ones."""
+    monkeypatch.setattr(api, "load_predictor", lambda: predictor)
+    results = tmp_path / "test_metrics.json"
+    results.write_text(json.dumps(RESULTS), encoding="utf-8")
+    monkeypatch.setattr(api, "TEST_RESULTS_PATH", results)
+
+
 @pytest.fixture(name="predictor")
-def fixture_predictor(monkeypatch) -> Mock:
+def fixture_predictor(monkeypatch, tmp_path) -> Mock:
     """Fake model, which the API loads instead of the real one."""
     predictor = _fake_predictor()
-    monkeypatch.setattr(api, "load_predictor", lambda: predictor)
+    _serve(predictor, monkeypatch, tmp_path)
     return predictor
 
 
@@ -80,13 +103,15 @@ def test_answers_503_while_the_model_loads(predictor, monkeypatch):
     with TestClient(api.app) as client:
         health = client.get("/health")
         early = [client.get("/ready"), client.post("/predict", content=b"not even an image")]
+        early.append(client.get("/model"))
         loaded.set()
         late = [_ready_once_loaded(client), client.post("/predict", content=_file("PNG"))]
+        late.append(client.get("/model"))
 
     assert (health.status_code, health.json()) == (200, {"status": "ok"})
-    assert [answer.status_code for answer in early] == [503, 503]
+    assert [answer.status_code for answer in early] == [503, 503, 503]
     assert all("still loading" in answer.json()["detail"] for answer in early)
-    assert [answer.status_code for answer in late] == [200, 200]
+    assert [answer.status_code for answer in late] == [200, 200, 200]
 
 
 def _missing_model():
@@ -107,12 +132,37 @@ def test_answers_503_if_the_model_does_not_work(monkeypatch, capsys, load, cause
     monkeypatch.setattr(Predictor, "load", load)
     with TestClient(api.app) as client:
         answers = [_ready_once_loaded(client), client.post("/predict", content=_file("PNG"))]
+        answers.append(client.get("/model"))
         health = client.get("/health")
 
-    assert [answer.status_code for answer in answers] == [503, 503]
+    assert [answer.status_code for answer in answers] == [503, 503, 503]
     assert all(a.json() == {"detail": "The model could not be loaded"} for a in answers)
     assert health.status_code == 200
     assert cause in capsys.readouterr().out  # the log has the cause, which clients do not see
+
+
+@pytest.mark.parametrize(
+    ("results", "cause"),
+    [
+        pytest.param(None, "No such file", id="missing"),
+        pytest.param(RESULTS | {"threshold": 0.6}, "dvc repro evaluate", id="of another model"),
+        pytest.param({"threshold": 0.57}, "test_split", id="incomplete"),
+    ],
+)
+def test_answers_503_without_the_test_results_of_the_model(
+    predictor, tmp_path, monkeypatch, capsys, results, cause
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments  # fixtures and parameters
+    path = tmp_path / "other_test_metrics.json"
+    if results is not None:
+        path.write_text(json.dumps(results), encoding="utf-8")
+    monkeypatch.setattr(api, "TEST_RESULTS_PATH", path)
+    with TestClient(api.app) as client:
+        answers = [_ready_once_loaded(client), client.post("/predict", content=_file("PNG"))]
+        answers.append(client.get("/model"))
+
+    assert [answer.status_code for answer in answers] == [503, 503, 503]
+    predictor.predict.assert_not_called()  # no image is classified by a model it cannot describe
+    assert cause in capsys.readouterr().out
 
 
 def test_load_predictor_tries_the_model_before_serving_it(monkeypatch):
@@ -170,6 +220,25 @@ def test_uploads_are_never_written_to_disk(client, monkeypatch):
     monkeypatch.setattr("builtins.open", refuse)
     monkeypatch.setattr(os, "open", refuse)  # what `tempfile` uses
     assert client.post("/predict", content=upload).status_code == 200
+
+
+# ------------------------------------------------------------------ the model (NFR-10)
+
+
+def test_model_gives_its_version_its_threshold_and_its_test_results(client):
+    answer = client.get("/model")
+    assert answer.status_code == 200
+    assert answer.json() == {"model_version": api.app.version} | RESULTS
+
+
+def test_the_release_has_the_test_results_of_its_model():
+    # The file of the stage `evaluate` in the repository, which the Docker image contains
+    published = json.loads(api.TEST_RESULTS_PATH.read_text(encoding="utf-8"))
+    predictor = _fake_predictor()
+    predictor.threshold = published["threshold"]
+    description = api.describe_model(predictor, "b818d14")
+    assert set(description.test_split.recall_per_generator) == set(GENERATORS.values())
+    assert description.model_dump() == {"model_version": "b818d14"} | published
 
 
 # ------------------------------------------------------------------ invalid uploads (FR-4, NFR-6)
@@ -266,6 +335,7 @@ def test_docs_describe_every_endpoint_and_its_errors(client):
     paths = client.get("/openapi.json").json()["paths"]
     assert set(paths["/health"]["get"]["responses"]) == {"200"}
     assert set(paths["/ready"]["get"]["responses"]) == {"200", "503"}
+    assert set(paths["/model"]["get"]["responses"]) == {"200", "503"}
     predict = paths["/predict"]["post"]
     assert set(predict["responses"]) == {"200", "400", "413", "415", "503"}
     assert set(predict["requestBody"]["content"]) == {"image/jpeg", "image/png", "image/webp"}
@@ -275,6 +345,12 @@ def test_documented_example_and_labels_match_the_model():
     fields = PredictionResponse.model_json_schema()["properties"]
     PredictionResponse(**{name: field["examples"][0] for name, field in fields.items()})
     assert tuple(fields["label"]["enum"]) == LABELS
+
+
+def test_documented_description_of_the_model_is_a_valid_answer():
+    example = ModelResponse.model_json_schema()["examples"][0]
+    assert ModelResponse(**example).model_dump() == example  # no field misspelled or missing
+    assert set(example["test_split"]["recall_per_generator"]) == set(GENERATORS.values())
 
 
 @pytest.fixture(name="project")
