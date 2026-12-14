@@ -6,6 +6,7 @@
 #   http://localhost:8080/docs   the API
 #   http://localhost:3000        Grafana: dashboard "MLOps-Vera" (anonymous read-only access)
 #   http://localhost:9090        Prometheus and its alerts (only from the machine itself)
+#   http://localhost:9093        Alertmanager, which posts the alerts to Discord (idem)
 #
 # Without `build`, `docker compose pull` gets the images that CI published for `main`.
 # Settings: copy .env.example to .env (git-ignored); Compose reads it.
@@ -76,6 +77,26 @@ services:
       - "127.0.0.1:9090:9090"
     mem_limit: 512m
 
+  # Posts the alerts of Prometheus to the team's Discord channel
+  alertmanager:
+    <<: *service
+    image: prom/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      # A single Alertmanager, so no cluster to wait for before sending
+      - --cluster.listen-address=
+    volumes:
+      - ./monitoring/alertmanager:/etc/alertmanager:ro
+      - alertmanager-data:/alertmanager
+    secrets:
+      - discord_webhook_url
+    # Only from the VM itself (SSH tunnel), like Prometheus: Alertmanager has no login
+    ports:
+      - "127.0.0.1:9093:9093"
+    # It uses about 20 MB, plus its 40 MB program in the page cache, which counts too
+    mem_limit: 128m
+
   grafana:
     <<: *service
     image: grafana/grafana:12.1.0
@@ -115,3 +136,13 @@ services:
 volumes:
   prometheus-data:
   grafana-data:
+  # The silences, and which alerts were already posted, kept when Alertmanager restarts
+  alertmanager-data:
+
+secrets:
+  # The URL of the Discord webhook for the alerts. It is a secret: on the VM, set
+  # DISCORD_WEBHOOK_URL_FILE in .env to the git-ignored file that holds it (see .env.example).
+  # Without it, as in CI, the placeholder points nowhere and the alerts are only seen in
+  # Prometheus and Grafana.
+  discord_webhook_url:
+    file: ${DISCORD_WEBHOOK_URL_FILE:-./secrets/discord_webhook_url.example}

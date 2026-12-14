@@ -111,9 +111,10 @@ docker-build:
 .PHONY: docker-up
 docker-up: docker-build
 	docker compose up -d --wait
-	@echo ">>> API:        http://localhost:8080/docs"
-	@echo ">>> Grafana:    http://localhost:3000 (dashboard MLOps-Vera)"
-	@echo ">>> Prometheus: http://localhost:9090/alerts"
+	@echo ">>> API:          http://localhost:8080/docs"
+	@echo ">>> Grafana:      http://localhost:3000 (dashboard MLOps-Vera)"
+	@echo ">>> Prometheus:   http://localhost:9090/alerts"
+	@echo ">>> Alertmanager: http://localhost:9093 (posts the alerts to Discord, see .env.example)"
 
 ## Stop everything started with `make docker-up` (the metrics stay in Docker volumes)
 .PHONY: docker-down
@@ -126,11 +127,13 @@ docker-down:
 traffic:
 	uv run python -m mlops_vera.monitoring.traffic --n 300 --shift $(or $(SHIFT),none)
 
-## Check the Prometheus configuration and its alert rules with promtool
+## Check the configuration of Prometheus and its alert rules (promtool) and of Alertmanager (amtool)
 .PHONY: monitoring-check
 monitoring-check:
 	docker run --rm -v "$(CURDIR)/monitoring/prometheus:/etc/prometheus:ro" \
 		--entrypoint promtool prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+	docker run --rm -v "$(CURDIR)/monitoring/alertmanager:/etc/alertmanager:ro" \
+		--entrypoint amtool prom/alertmanager:v0.35.1 check-config /etc/alertmanager/alertmanager.yml
 
 ## Run the tests of the drift service, in its own environment (Alibi Detect needs numpy < 2)
 .PHONY: test-drift

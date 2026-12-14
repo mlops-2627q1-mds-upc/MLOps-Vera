@@ -1,6 +1,7 @@
 # Alert rules of Milestone 6. Each one says what is wrong, which requirement it protects and what
-# to check first. They show up in Prometheus (http://localhost:9090/alerts) and in Grafana.
-# `make monitoring-check` validates this file with promtool, and CI does too.
+# to check first. They show up in Prometheus (http://localhost:9090/alerts) and in Grafana, and
+# Alertmanager posts them to Discord. `make monitoring-check` validates this file with promtool,
+# and CI does too.
 groups:
   - name: availability
     rules:

@@ -25,6 +25,9 @@ ENV/
 .env
 .env.*
 !.env.example
+# Secrets of docker-compose.yml (the Discord webhook): only the placeholders are committed
+/secrets/*
+!/secrets/*.example
 
 # ---- Jupyter ----
 .ipynb_checkpoints/
