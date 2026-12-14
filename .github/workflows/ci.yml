@@ -4,9 +4,10 @@
 #   tests        the tests with coverage >= 80% (except the model tests), then Pynblint
 #   model-tests  the model tests, on the model and data pulled from DagsHub with DVC
 #   drift-tests  the tests of the drift service, in its own environment (monitoring/drift)
-#   docker       builds the images of the API and of the drift service, checks the Prometheus
-#                configuration and tries the whole stack with Docker Compose; on main, once the
-#                other jobs pass, publishes both images to the GitHub Container Registry
+#   docker       builds the images of the API and of the drift service, checks the configuration
+#                of Prometheus and Alertmanager and tries the whole stack with Docker Compose; on
+#                main, once the other jobs pass, publishes both images to the GitHub Container
+#                Registry
 name: CI
 
 on:
@@ -155,6 +156,11 @@ jobs:
           docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro"
           --entrypoint promtool prom/prometheus:v3.5.0
           check config /etc/prometheus/prometheus.yml
+      - name: Check the Alertmanager configuration
+        run: >-
+          docker run --rm -v "$PWD/monitoring/alertmanager:/etc/alertmanager:ro"
+          --entrypoint amtool prom/alertmanager:v0.35.1
+          check-config /etc/alertmanager/alertmanager.yml
       - name: Give DVC access to DagsHub
         env:
           DAGSHUB_USERNAME: ${{ secrets.DAGSHUB_USERNAME }}
@@ -216,16 +222,19 @@ jobs:
           echo "$answer"
           echo "$answer" | jq -e --arg tag "$TAG" --slurpfile published reports/metrics/test_metrics.json \
             '.model_version == $tag and del(.model_version) == $published[0]'
-      - name: Check that Prometheus collects every service
+      - name: Check that Prometheus collects every service and sends its alerts to Alertmanager
         run: |
           query='count(up == 1)'
           for _ in $(seq 30); do
             up=$(curl --silent --get http://localhost:9090/api/v1/query --data-urlencode "query=$query" \
               | jq -r '.data.result[0].value[1] // 0')
-            [ "$up" = 4 ] && exit 0
+            alertmanagers=$(curl --silent http://localhost:9090/api/v1/alertmanagers \
+              | jq '.data.activeAlertmanagers | length')
+            [ "$up" = 5 ] && [ "$alertmanagers" = 1 ] && exit 0
             sleep 2
           done
           curl --silent http://localhost:9090/api/v1/targets | jq '.data.activeTargets[] | {job: .labels.job, health, lastError}'
+          curl --silent http://localhost:9090/api/v1/alertmanagers | jq '.data'
           exit 1
       - name: Check that Grafana has the dashboard
         run: >-
