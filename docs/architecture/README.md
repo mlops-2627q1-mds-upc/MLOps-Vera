@@ -13,8 +13,8 @@ Each diagram has a PNG preview next to it. Vector PDFs for the report are in
 \includegraphics[width=\textwidth]{images/architecture/logical-view.pdf}
 ```
 
-The `FR-` and `NFR-` tags refer to the requirements in
-[`2.1.1-requirements-engineering.md`](../../reports/milestone-1/2.1.1-requirements-engineering.md).
+The `FR-` and `NFR-` tags refer to the requirements in Section 2.1.1 of the
+[final report](../../reports/MLOps_Vera_report.pdf).
 In the physical view, *n* is the last byte of the VM's private IP address (172.16.4.*n*).
 
 ## Editing
